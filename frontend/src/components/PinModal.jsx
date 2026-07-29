@@ -1,0 +1,56 @@
+import { useState } from 'react';
+
+function PinModal({ visible, onSubmit, onClose, error, loading }) {
+  const [pin, setPin] = useState('');
+
+  const handleSubmit = () => {
+    if (pin.length === 4) {
+      onSubmit(pin);
+    }
+  };
+
+  if (!visible) {
+    return null;
+  }
+
+  return (
+    <div className="pin-modal-backdrop">
+      <div className="pin-modal-card">
+        <h2>Enter your PIN</h2>
+        <p className="small-text">This PIN is required to confirm the transaction.</p>
+
+        <label className="form-field">
+          <span>4-digit PIN</span>
+          <input
+            type="password"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={4}
+            value={pin}
+            onChange={(event) => setPin(event.target.value.replace(/[^0-9]/g, ''))}
+            placeholder="••••"
+            autoFocus
+          />
+        </label>
+
+        {error && <div className="alert alert-error">{error}</div>}
+
+        <div className="modal-actions">
+          <button type="button" className="secondary-button" onClick={onClose} disabled={loading}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={handleSubmit}
+            disabled={loading || pin.length !== 4}
+          >
+            {loading ? 'Checking…' : 'Confirm PIN'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default PinModal;

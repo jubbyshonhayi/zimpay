@@ -1,0 +1,68 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environments
+venv/
+env/
+.venv
+
+# Django
+*.log
+db.sqlite3
+media/
+staticfiles/
+
+# Environment Variables
+.env
+.env.*
+!.env.example
+
+# Python cache
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node / React
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# React build
+dist/
+build/
+
+# Vite
+.vite/
+
+# VS Code
+.vscode/
+.history/
+
+# Operating System
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Git
+*.swp
+*.swo
+
+# IDEs
+.idea/
+
+# Temporary Files
+tmp/
+temp/
+
+# Local Database
+*.sqlite3
+
+# Miscellaneous
+*.bak
+*.old
+*.orig

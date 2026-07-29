@@ -1,0 +1,315 @@
+//MerchantMoneyAction.jsx
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  getLinkedAccounts,
+  getMyMerchant,
+  merchantDeposit,
+  merchantTransferToPersonal,
+  merchantWithdraw,
+} from '../services/api';
+import Alert from '../components/Alert';
+import PinModal from '../components/PinModal';
+
+const ACTION_COPY = {
+  deposit: {
+    eyebrow: 'Merchant Deposit',
+    title: 'Deposit to merchant wallet',
+    accountLabel: 'From linked account',
+    button: 'Deposit',
+    success: 'Deposit successful.',
+    info: 'Select a linked account and add funds into your merchant wallet.',
+  },
+  withdraw: {
+    eyebrow: 'Merchant Withdraw',
+    title: 'Withdraw from merchant wallet',
+    accountLabel: 'To linked account',
+    button: 'Withdraw',
+    success: 'Withdrawal successful.',
+    info: 'Select a linked account and withdraw funds from your merchant wallet.',
+  },
+  'transfer-to-personal': {
+    eyebrow: 'Merchant Transfer',
+    title: 'Transfer to personal wallet',
+    button: 'Transfer to Personal',
+    success: 'Transfer successful.',
+    info: 'Move funds from your merchant wallet into your personal wallet.',
+  },
+};
+
+function MerchantMoneyAction() {
+  const navigate = useNavigate();
+  const { action = 'deposit' } = useParams();
+  const copy = ACTION_COPY[action] || ACTION_COPY.deposit;
+  const needsLinkedAccount = action === 'deposit' || action === 'withdraw';
+  const needsPin = action === 'withdraw' || action === 'transfer-to-personal';
+
+  const [merchant, setMerchant] = useState(null);
+  const [linkedAccounts, setLinkedAccounts] = useState([]);
+  const [currency, setCurrency] = useState('USD');
+  const [amount, setAmount] = useState('');
+  const [linkedAccountId, setLinkedAccountId] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [success, setSuccess] = useState('');
+  const [error, setError] = useState('');
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinError, setPinError] = useState('');
+  const [pendingPayload, setPendingPayload] = useState(null);
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    setInitialLoading(true);
+    setError('');
+
+    try {
+      const [merchantRes, accountsRes] = await Promise.all([
+        getMyMerchant(),
+        getLinkedAccounts(),
+      ]);
+
+      setMerchant(merchantRes.data?.data || merchantRes.data);
+      const linkedData =
+        accountsRes.data.data?.linked_accounts ||
+        accountsRes.data.linked_accounts ||
+        accountsRes.data ||
+        [];
+      setLinkedAccounts(Array.isArray(linkedData) ? linkedData : []);
+    } catch (err) {
+      if (err.status === 404) {
+        navigate('/become-merchant');
+        return;
+      }
+      setError(err.message || 'Unable to load merchant action.');
+    } finally {
+      setInitialLoading(false);
+    }
+  };
+
+  const filteredAccounts = useMemo(
+    () => linkedAccounts.filter((account) => account.currency === currency),
+    [linkedAccounts, currency]
+  );
+
+  const currentWallet = merchant?.wallets?.find((wallet) => wallet.currency === currency);
+
+  const buildPayload = () => {
+    const numericAmount = Number(amount);
+    if (Number.isNaN(numericAmount) || numericAmount <= 0) {
+      throw new Error('Please enter a valid amount greater than 0.');
+    }
+
+    if (!['USD', 'ZWL'].includes(currency)) {
+      throw new Error('Select a valid currency.');
+    }
+
+    if (needsLinkedAccount && !linkedAccountId) {
+      throw new Error('Please select a linked account.');
+    }
+
+    if ((action === 'withdraw' || action === 'transfer-to-personal') && currentWallet) {
+      if (numericAmount > Number(currentWallet.balance)) {
+        throw new Error(`Insufficient ${currency} merchant balance. Available: ${Number(currentWallet.balance).toFixed(2)}`);
+      }
+    }
+
+    const payload = {
+      amount: numericAmount,
+      currency,
+    };
+
+    if (needsLinkedAccount) {
+      payload.linked_account_id = parseInt(linkedAccountId, 10);
+    }
+
+    return payload;
+  };
+
+  const submitPayload = async (payload) => {
+    if (action === 'deposit') {
+      return merchantDeposit(payload);
+    }
+    if (action === 'withdraw') {
+      return merchantWithdraw(payload);
+    }
+    return merchantTransferToPersonal(payload);
+  };
+
+  const finishSuccess = async (response) => {
+    const data = response.data?.data || response.data;
+    setSuccess(`${copy.success} Reference: ${data.reference || data.transaction?.reference || 'completed'}`);
+    setAmount('');
+    setLinkedAccountId('');
+    setPendingPayload(null);
+    setPinModalOpen(false);
+    await loadData();
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setError('');
+    setSuccess('');
+    setPinError('');
+
+    let payload;
+    try {
+      payload = buildPayload();
+    } catch (err) {
+      setError(err.message);
+      return;
+    }
+
+    if (needsPin) {
+      setPendingPayload(payload);
+      setPinModalOpen(true);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const response = await submitPayload(payload);
+      await finishSuccess(response);
+    } catch (err) {
+      setError(err.message || 'Unable to complete merchant action.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConfirmPin = async (transaction_pin) => {
+    if (!pendingPayload) {
+      setPinError('Unable to confirm this transaction. Please try again.');
+      return;
+    }
+
+    setLoading(true);
+    setPinError('');
+
+    try {
+      const response = await submitPayload({ ...pendingPayload, transaction_pin });
+      await finishSuccess(response);
+    } catch (err) {
+      setPinError(err.message || 'Incorrect PIN.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (initialLoading) {
+    return (
+      <section className="page-card">
+        <div className="loader">Loading merchant action...</div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="page-card">
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">{copy.eyebrow}</p>
+          <h1>{copy.title}</h1>
+          {merchant && <p className="page-description">Merchant ID {merchant.merchant_id}</p>}
+        </div>
+      </div>
+
+      {success && <Alert type="success">{success}</Alert>}
+      {error && <Alert type="error">{error}</Alert>}
+
+      <div className="currency-selector">
+        <label>Select currency:</label>
+        <div className="currency-buttons">
+          <button
+            type="button"
+            className={`currency-btn ${currency === 'USD' ? 'active' : ''}`}
+            onClick={() => setCurrency('USD')}
+            disabled={loading}
+          >
+            USD {merchant?.wallets && `(${Number(merchant.wallets.find((wallet) => wallet.currency === 'USD')?.balance || 0).toFixed(2)})`}
+          </button>
+          <button
+            type="button"
+            className={`currency-btn ${currency === 'ZWL' ? 'active' : ''}`}
+            onClick={() => setCurrency('ZWL')}
+            disabled={loading}
+          >
+            ZWL {merchant?.wallets && `(${Number(merchant.wallets.find((wallet) => wallet.currency === 'ZWL')?.balance || 0).toFixed(2)})`}
+          </button>
+        </div>
+      </div>
+
+      <form className="form-grid" onSubmit={handleSubmit}>
+        {needsLinkedAccount && (
+          <label className="form-field">
+            <span>{copy.accountLabel}</span>
+            <select
+              value={linkedAccountId}
+              onChange={(event) => setLinkedAccountId(event.target.value)}
+              disabled={loading || filteredAccounts.length === 0}
+            >
+              <option value="">Select an account</option>
+              {filteredAccounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.provider_display} - {account.account_name}
+                </option>
+              ))}
+            </select>
+            {filteredAccounts.length === 0 && (
+              <small style={{ color: '#92400e' }}>
+                No linked accounts for {currency}. <Link to="/linked-accounts">Link an account</Link>
+              </small>
+            )}
+          </label>
+        )}
+
+        <label className="form-field">
+          <span>Amount ({currency})</span>
+          <input
+            type="number"
+            placeholder="0.00"
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+            step="0.01"
+            min="0"
+            max={action !== 'deposit' ? currentWallet?.balance || 9999999 : undefined}
+            disabled={loading}
+          />
+          {currentWallet && <small>Merchant balance: {Number(currentWallet.balance).toFixed(2)} {currency}</small>}
+        </label>
+
+        <button
+          className="primary-button"
+          type="submit"
+          disabled={loading || (needsLinkedAccount && !linkedAccountId)}
+        >
+          {loading ? 'Processing...' : copy.button}
+        </button>
+      </form>
+
+      <div className="info-box">
+        <p>{copy.info}</p>
+      </div>
+
+      <button className="secondary-button" type="button" onClick={() => navigate('/merchant-dashboard')}>
+        Back to Merchant Dashboard
+      </button>
+
+      <PinModal
+        visible={pinModalOpen}
+        onSubmit={handleConfirmPin}
+        onClose={() => {
+          setPinModalOpen(false);
+          setPendingPayload(null);
+          setPinError('');
+        }}
+        error={pinError}
+        loading={loading}
+      />
+    </section>
+  );
+}
+
+export default MerchantMoneyAction;

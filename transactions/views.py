@@ -1,0 +1,317 @@
+import logging
+
+from django.db.models import Q
+from rest_framework import permissions, status
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+from accounts.models import User
+from .services import transfer_money, deposit_money, withdraw_money
+from .serializers import (
+    TransactionSerializer,
+    SendMoneySerializer,
+    DepositSerializer,
+    WithdrawSerializer
+)
+from .models import Transaction
+from core.responses import (
+    success_response,
+    error_response,
+    created_response,
+    validation_error_response,
+    not_found_response,
+)
+
+logger = logging.getLogger('zim_pay.transactions')
+
+
+class SendMoneyView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'transactions'
+    """
+    Send money to another user.
+    
+    Request body:
+    {
+        "receiver_phone": "+263712345678",
+        "amount": "100.00",
+        "currency": "USD"
+    }
+    
+    Returns:
+    {
+        "success": true,
+        "message": "Transfer successful",
+        "data": {
+            "reference": "TXN-...",
+            "transaction": {...}
+        }
+    }
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = SendMoneySerializer(
+            data=request.data,
+            context={'request': request}
+        )
+        
+        if not serializer.is_valid():
+            return validation_error_response(serializer.errors)
+
+        amount = serializer.validated_data.get('amount')
+        currency = serializer.validated_data.get('currency')
+        transaction_pin = serializer.validated_data.get('transaction_pin')
+
+        is_valid_pin, pin_message = request.user.verify_transaction_pin(transaction_pin)
+        if not is_valid_pin:
+            return error_response(pin_message, status=status.HTTP_400_BAD_REQUEST, code='INVALID_PIN')
+
+        # Determine receiver from phone or QR
+        if serializer.validated_data.get('receiver_phone'):
+            receiver_phone = serializer.validated_data.get('receiver_phone')
+            try:
+                receiver = User.objects.get(phone_number=receiver_phone)
+            except User.DoesNotExist:
+                return error_response(
+                    message="Recipient not found",
+                    field='recipient',
+                    status=status.HTTP_404_NOT_FOUND,
+                    code='INVALID_RECIPIENT'
+                )
+        else:
+            qr_payload = serializer.validated_data.get('qr_data')
+            try:
+                receiver = User.objects.get(id=qr_payload['id'])
+            except User.DoesNotExist:
+                return error_response(
+                    message="Recipient not found",
+                    field='recipient',
+                    status=status.HTTP_404_NOT_FOUND,
+                    code='INVALID_RECIPIENT'
+                )
+
+        try:
+            txn = transfer_money(request.user, receiver, amount, currency)
+            return created_response(
+                {
+                    'reference': txn.reference,
+                    'transaction': TransactionSerializer(txn, context={'request': request}).data
+                },
+                message="Transfer successful"
+            )
+        except ValueError as e:
+            message = str(e)
+            logger.warning('Transfer failed: %s', message, extra={'user_id': request.user.id})
+            field = 'amount' if 'Insufficient' in message else 'recipient' if 'yourself' in message.lower() else None
+            return error_response(
+                message=message,
+                field=field,
+                code='INVALID_RECIPIENT' if field == 'recipient' else 'TRANSACTION_FAILED'
+            )
+        except Exception as e:
+            logger.error('Transfer error: %s', str(e), exc_info=True, extra={'user_id': request.user.id})
+            return error_response(
+                message="Unable to complete transfer",
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class DepositMoneyView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'transactions'
+    """
+    Deposit (add) money to wallet from a linked account.
+    
+    Request body:
+    {
+        "linked_account_id": 1,
+        "amount": "100.00",
+        "currency": "USD"
+    }
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = DepositSerializer(data=request.data)
+        
+        if not serializer.is_valid():
+            return validation_error_response(serializer.errors)
+
+        try:
+            txn = deposit_money(
+                user=request.user,
+                amount=serializer.validated_data.get('amount'),
+                currency=serializer.validated_data.get('currency'),
+                linked_account_id=serializer.validated_data.get('linked_account_id')
+            )
+            return created_response(
+                {
+                    'reference': txn.reference,
+                    'transaction': TransactionSerializer(txn, context={'request': request}).data
+                },
+                message="Deposit successful"
+            )
+        except ValueError as e:
+            logger.warning('Deposit failed: %s', str(e), extra={'user_id': request.user.id})
+            return error_response(message=str(e), code='TRANSACTION_FAILED')
+        except Exception as e:
+            logger.error('Deposit error: %s', str(e), exc_info=True, extra={'user_id': request.user.id})
+            return error_response(
+                message="Unable to process deposit",
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class WithdrawMoneyView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'transactions'
+    """
+    Withdraw money from wallet to a linked account.
+    
+    Request body:
+    {
+        "linked_account_id": 1,
+        "amount": "100.00",
+        "currency": "USD"
+    }
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = WithdrawSerializer(data=request.data)
+        
+        if not serializer.is_valid():
+            return validation_error_response(serializer.errors)
+
+        transaction_pin = serializer.validated_data.get('transaction_pin')
+        is_valid_pin, pin_message = request.user.verify_transaction_pin(transaction_pin)
+        if not is_valid_pin:
+            return error_response(pin_message, status=status.HTTP_400_BAD_REQUEST, code='INVALID_PIN')
+
+        try:
+            txn = withdraw_money(
+                user=request.user,
+                amount=serializer.validated_data.get('amount'),
+                currency=serializer.validated_data.get('currency'),
+                linked_account_id=serializer.validated_data.get('linked_account_id')
+            )
+            return created_response(
+                {
+                    'reference': txn.reference,
+                    'transaction': TransactionSerializer(txn, context={'request': request}).data
+                },
+                message="Withdrawal successful"
+            )
+        except ValueError as e:
+            logger.warning('Withdrawal failed: %s', str(e), extra={'user_id': request.user.id})
+            return error_response(message=str(e), code='TRANSACTION_FAILED')
+        except Exception as e:
+            logger.error('Withdrawal error: %s', str(e), exc_info=True, extra={'user_id': request.user.id})
+            return error_response(
+                message="Unable to process withdrawal",
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class TransactionListView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'transactions'
+    """
+    Get personal transaction history for current user.
+    
+    Shows P2P (sent/received), P2M (payments made), plus DEPOSIT and WITHDRAW.
+    
+    Query parameters:
+    - type: SEND, DEPOSIT, WITHDRAW, MERCHANT_PAYMENT (optional)
+    - currency: USD, ZWL (optional)
+    - status: PENDING, SUCCESS, FAILED (optional)
+    - limit: number of results (default: 50)
+    
+    Returns:
+    {
+        "success": true,
+        "message": "Transactions retrieved",
+        "data": [
+            {...transaction...},
+            ...
+        ]
+    }
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        # Personal history: SEND (as sender or receiver), DEPOSIT, WITHDRAW, MERCHANT_PAYMENT (as payer)
+        transactions = Transaction.objects.filter(
+            Q(transaction_type='SEND', sender_user=request.user) |
+            Q(transaction_type='SEND', receiver_user=request.user) |
+            Q(transaction_type='DEPOSIT', receiver_user=request.user) |
+            Q(transaction_type='WITHDRAW', sender_user=request.user) |
+            Q(transaction_type='MERCHANT_PAYMENT', sender_user=request.user, sender_type='USER')
+        )
+        
+        # Optional filters
+        txn_type = request.query_params.get('type')
+        if txn_type:
+            if txn_type not in {'SEND', 'DEPOSIT', 'WITHDRAW', 'MERCHANT_PAYMENT'}:
+                return error_response(
+                    message='Wrong transaction type for personal history',
+                    field='type',
+                    status=status.HTTP_400_BAD_REQUEST,
+                    code='INVALID_TRANSACTION_TYPE'
+                )
+            transactions = transactions.filter(transaction_type=txn_type)
+        
+        currency = request.query_params.get('currency')
+        if currency:
+            transactions = transactions.filter(currency=currency)
+        
+        txn_status = request.query_params.get('status')
+        if txn_status:
+            transactions = transactions.filter(status=txn_status)
+        
+        # Pagination
+        try:
+            limit = int(request.query_params.get('limit', 50))
+        except (TypeError, ValueError):
+            limit = 50
+        limit = max(1, min(limit, 100))
+
+        transactions = transactions.order_by('-created_at')
+        total_count = transactions.count()
+        transactions = transactions[:limit]
+
+        serializer = TransactionSerializer(transactions, many=True, context={'request': request})
+
+        if total_count == 0:
+            return success_response(
+                data=[],
+                message="No transactions found"
+            )
+
+        return success_response(
+            data=serializer.data,
+            message="Transactions retrieved"
+        )
+
+
+class TransactionDetailView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'transactions'
+    """Get details of a specific transaction by reference"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, reference):
+        try:
+            transaction = Transaction.objects.get(
+                Q(reference=reference),
+                Q(sender_user=request.user) | Q(receiver_user=request.user)
+            )
+            serializer = TransactionSerializer(transaction, context={'request': request})
+            return success_response(
+                data=serializer.data,
+                message="Transaction retrieved"
+            )
+        except Transaction.DoesNotExist:
+            return not_found_response("Transaction")
+
+
