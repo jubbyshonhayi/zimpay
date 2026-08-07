@@ -23,7 +23,6 @@ const MerchantMoneyAction = lazy(() => import('./pages/MerchantMoneyAction'));
 const MerchantSettings = lazy(() => import('./pages/MerchantSettings'));
 const PayMerchant = lazy(() => import('./pages/PayMerchant'));
 const Settings = lazy(() => import('./pages/Settings'));
-const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 
 function App() {
   return (

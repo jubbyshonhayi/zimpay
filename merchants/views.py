@@ -550,6 +550,11 @@ class MerchantScanToPayView(APIView):
         data = serializer.validated_data
         amount = data['amount']
         currency = data['currency']
+        transaction_pin = data['transaction_pin']
+
+        is_valid_pin, pin_message = request.user.verify_transaction_pin(transaction_pin)
+        if not is_valid_pin:
+            return error_response(pin_message, status=status.HTTP_400_BAD_REQUEST, code='INVALID_PIN')
 
         # Resolve receiver user from qr_data or phone
         receiver = None
