@@ -1,17 +1,47 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { getMyMerchant, getTransactions, getUserWallets } from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import { Link } from 'react-router-dom';
 import Alert from '../components/Alert';
-import { describeTransaction } from '../utils/transactions';
+import Icon from '../components/Icon';
+import { useAuth } from '../context/AuthContext';
+import { getTransactions, getUserWallets } from '../services/api';
+import { describeTransaction, formatMoney } from '../utils/transactions';
+
+const walletsToDisplay = [
+  { currency: 'USD', label: 'US Dollar', key: 'usd_wallet' },
+  { currency: 'ZWL', label: 'Zimbabwe Dollar', key: 'zwl_wallet' },
+];
+
+const primaryActions = [
+  {
+    label: 'Send money',
+    description: 'Transfer to another person',
+    to: '/send',
+    icon: 'send',
+  },
+  {
+    label: 'Receive money',
+    description: 'Show your personal QR code',
+    to: '/qr',
+    icon: 'qr',
+  },
+  {
+    label: 'Scan to pay',
+    description: 'Pay by scanning a QR code',
+    to: '/scan',
+    icon: 'scan',
+  },
+];
+
+const secondaryActions = [
+  { label: 'Deposit', to: '/deposit', icon: 'deposit' },
+  { label: 'Withdraw', to: '/withdraw', icon: 'withdraw' },
+];
 
 function Dashboard() {
   const { user } = useAuth();
-  const navigate = useNavigate();
   const [wallets, setWallets] = useState(null);
-  const [transactions, setTransactions] = useState([]);
-  const [isMerchant, setIsMerchant] = useState(Boolean(user?.is_merchant));
-  const [loading, setLoading] = useState(false);
+  const [transactions, setTransactions] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -23,132 +53,162 @@ function Dashboard() {
     setError('');
 
     try {
-      const [walletsResponse, txnResponse] = await Promise.all([
+      const [walletsResponse, transactionsResponse] = await Promise.all([
         getUserWallets(),
         getTransactions({ limit: 5 }),
       ]);
-      setWallets(walletsResponse.data?.data || walletsResponse.data || {});
+      const walletData = walletsResponse.data?.data || walletsResponse.data || {};
+      const transactionData = transactionsResponse.data?.data || transactionsResponse.data || [];
 
-      const transactionData = txnResponse.data?.data || txnResponse.data || [];
-      setTransactions(Array.isArray(transactionData) ? transactionData : []);
-
-      try {
-        await getMyMerchant();
-        setIsMerchant(true);
-      } catch (merchantErr) {
-        if (merchantErr.status === 404) {
-          setIsMerchant(false);
-        }
-      }
+      setWallets(walletData);
+      setTransactions(Array.isArray(transactionData) ? transactionData.slice(0, 5) : []);
     } catch (err) {
-      setError(err.message || 'Unable to load data.');
+      setError(err.message || 'Unable to load your dashboard. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
+  const displayName = user?.display_name || user?.full_name || 'there';
+  const isMerchant = wallets?.is_merchant ?? user?.is_merchant ?? false;
+
   return (
-    <section className="page-card">
-      <div className="page-header">
+    <section className="page-card dashboard-page" aria-labelledby="dashboard-title">
+      <header className="page-header dashboard-header">
         <div>
-          <p className="eyebrow">Personal Dashboard</p>
-          <h1>Welcome, {user?.display_name || user?.full_name || user?.phone_number || 'User'}</h1>
+          <p className="eyebrow">Personal account</p>
+          <h1 id="dashboard-title">Welcome, {displayName}</h1>
+          {user?.phone_number && (
+            <p className="dashboard-account-detail">{user.phone_number}</p>
+          )}
         </div>
-        <button className="secondary-button" onClick={fetchData} disabled={loading}>
-          {loading ? 'Refreshing...' : 'Refresh'}
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={fetchData}
+          disabled={loading}
+        >
+          {loading ? 'Refreshing…' : 'Refresh'}
         </button>
-      </div>
+      </header>
 
       {error && <Alert type="error" onDismiss={() => setError('')}>{error}</Alert>}
 
-      <div className="summary-grid">
-        <div className="summary-card">
-          <p className="summary-label">Phone</p>
-          <p className="summary-value">{user?.phone_number || 'Not available'}</p>
-        </div>
-        <div className="summary-card">
-          <p className="summary-label">Name</p>
-          <p className="summary-value">{user?.display_name || user?.full_name || user?.phone_number || 'User'}</p>
-        </div>
-      </div>
+      <section className="dashboard-section" aria-labelledby="wallet-overview-title">
+        <h2 id="wallet-overview-title">Wallet overview</h2>
+        <div className="dashboard-wallet-grid" aria-busy={loading && !wallets}>
+          {walletsToDisplay.map(({ currency, label, key }) => {
+            const wallet = wallets?.[key];
+            const balance = wallets
+              ? formatMoney(wallet?.balance ?? 0, currency)
+              : '—';
 
-      <div className="wallet-section">
-        <h3>Personal Wallets</h3>
-        <div className="wallet-grid">
-          <div className="wallet-card">
-            <div className="wallet-header">
-              <span className="wallet-currency">USD</span>
-              <span className="wallet-label">US Dollar</span>
-            </div>
-            <div className="wallet-balance">
-              ${wallets?.usd_wallet ? Number(wallets.usd_wallet.balance).toFixed(2) : '0.00'}
-            </div>
-            {wallets?.usd_wallet?.is_frozen && <p className="wallet-status frozen">Frozen</p>}
-          </div>
-
-          <div className="wallet-card">
-            <div className="wallet-header">
-              <span className="wallet-currency">ZWL</span>
-              <span className="wallet-label">ZWL</span>
-            </div>
-            <div className="wallet-balance">
-              ZWL {wallets?.zwl_wallet ? Number(wallets.zwl_wallet.balance).toFixed(2) : '0.00'}
-            </div>
-            {wallets?.zwl_wallet?.is_frozen && <p className="wallet-status frozen">Frozen</p>}
-          </div>
-        </div>
-      </div>
-
-      <div className="action-grid">
-        <button className="primary-button" type="button" onClick={() => navigate('/send')}>Send Money</button>
-        <button className="secondary-button" type="button" onClick={() => navigate('/pay-merchant')}>Pay Business</button>
-        <button className="secondary-button" type="button" onClick={() => navigate('/deposit')}>Deposit</button>
-        <button className="secondary-button" type="button" onClick={() => navigate('/withdraw')}>Withdraw</button>
-        <button className="secondary-button" type="button" onClick={() => navigate('/qr')}>My QR</button>
-        <button className="secondary-button" type="button" onClick={() => navigate('/scan')}>Scan QR</button>
-      </div>
-
-      {transactions.length > 0 ? (
-        <div className="recent-transactions">
-          <h3>Recent Transactions</h3>
-          <div className="transaction-list">
-            {transactions.map((txn) => {
-              const item = describeTransaction(txn);
-              return (
-                <div key={txn.reference || txn.id} className="transaction-item">
-                  <div className="transaction-info">
-                    <span className="transaction-type">{item.amount} {item.direction || item.title}</span>
-                    <span className="transaction-phone">{item.date}</span>
-                  </div>
-                  <div className="transaction-amount">
-                    <span className={`amount ${item.tone}`}>{item.amount}</span>
-                    <span className={`status status-${String(txn.status || '').toLowerCase()}`}>{item.status}</span>
-                  </div>
+            return (
+              <article className="wallet-card" key={currency}>
+                <div className="wallet-header">
+                  <span className="wallet-currency">{currency}</span>
+                  <span className="wallet-label">{label}</span>
                 </div>
+                <p className="wallet-balance" aria-label={`${currency} wallet balance`}>
+                  {balance}
+                </p>
+                {wallet?.is_frozen && <p className="wallet-status frozen">Wallet frozen</p>}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="dashboard-section" aria-labelledby="quick-actions-title">
+        <div className="dashboard-section-heading">
+          <h2 id="quick-actions-title">Quick actions</h2>
+          <p>Move money and manage your wallet.</p>
+        </div>
+        <div className="dashboard-primary-actions">
+          {primaryActions.map(({ label, description, to, icon }, index) => (
+            <Link
+              className={`dashboard-action${index === 0 ? ' dashboard-action-primary' : ''}`}
+              key={to}
+              to={to}
+            >
+              <span className="dashboard-action-icon">
+                <Icon name={icon} />
+              </span>
+              <span className="dashboard-action-copy">
+                <span className="dashboard-action-title">{label}</span>
+                <span className="dashboard-action-description">{description}</span>
+              </span>
+            </Link>
+          ))}
+        </div>
+        <div className="dashboard-secondary-actions">
+          {secondaryActions.map(({ label, to, icon }) => (
+            <Link className="dashboard-secondary-action" key={to} to={to}>
+              <Icon name={icon} />
+              <span>{label}</span>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section className="dashboard-section" aria-labelledby="recent-transactions-title">
+        <div className="dashboard-section-heading dashboard-transactions-heading">
+          <h2 id="recent-transactions-title">Recent transactions</h2>
+          <Link className="link-button" to="/transactions">View all</Link>
+        </div>
+
+        {transactions === null ? (
+          <p className="loader" role="status">
+            {loading ? 'Loading recent transactions…' : 'Recent transactions are unavailable.'}
+          </p>
+        ) : transactions.length === 0 ? (
+          <div className="empty-state">
+            <p>No transactions yet. Send or receive money to see your activity here.</p>
+          </div>
+        ) : (
+          <div className="dashboard-transaction-list">
+            {transactions.map((transaction) => {
+              const item = describeTransaction(transaction);
+              const status = transaction.status_display || transaction.status;
+              const statusCode = transaction.status || status;
+              const statusClass = statusCode
+                ? ` status-${String(statusCode).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}`
+                : '';
+
+              return (
+                <article className="dashboard-transaction" key={transaction.reference || transaction.id}>
+                  <div className="dashboard-transaction-details">
+                    <span className="transaction-type">{item.type}</span>
+                    <span className="dashboard-transaction-counterparty">{item.counterparty}</span>
+                    <time className="transaction-phone" dateTime={transaction.created_at || undefined}>
+                      {item.date}
+                    </time>
+                  </div>
+                  <div className="dashboard-transaction-result">
+                    <span className={`amount ${item.tone}`}>{item.amount}</span>
+                    {status && (
+                      <span className={`status-pill${statusClass}`}>
+                        {status}
+                      </span>
+                    )}
+                  </div>
+                </article>
               );
             })}
           </div>
-          <button className="link-button" onClick={() => navigate('/transactions')}>View all transactions</button>
-        </div>
-      ) : !loading ? (
-        <div className="info-box">
-          <h3>No transactions yet</h3>
-          <p>Start by sending or receiving money to build your transaction history.</p>
-        </div>
-      ) : null}
-
-      <div className="settings-actions">
-        <button className="link-button" type="button" onClick={() => navigate('/settings')}>Settings</button>
-        {isMerchant ? (
-          <button className="link-button" type="button" onClick={() => navigate('/merchant-dashboard')}>
-            My Business →
-          </button>
-        ) : (
-          <button className="link-button" type="button" onClick={() => navigate('/become-merchant')}>
-            Become a Merchant
-          </button>
         )}
-      </div>
+      </section>
+
+      <footer className="dashboard-footer">
+        <Link
+          className="dashboard-merchant-link"
+          to={isMerchant ? '/merchant-dashboard' : '/become-merchant'}
+        >
+          <Icon name="bank" />
+          <span>{isMerchant ? 'My Business' : 'Become a merchant'}</span>
+          <Icon name="chevron" size={18} />
+        </Link>
+      </footer>
     </section>
   );
 }

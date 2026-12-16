@@ -533,6 +533,221 @@ textarea:focus,
   margin: 0;
 }
 
+.dashboard-header h1 {
+  overflow-wrap: anywhere;
+}
+
+.dashboard-account-detail {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+}
+
+.dashboard-section {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.dashboard-section > h2,
+.dashboard-section-heading h2 {
+  margin: 0;
+}
+
+.dashboard-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.dashboard-section-heading p {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+
+.dashboard-wallet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.dashboard-wallet-grid .wallet-card {
+  min-width: 0;
+}
+
+.dashboard-wallet-grid .wallet-balance {
+  margin: 0;
+}
+
+.dashboard-primary-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.dashboard-action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 84px;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-action:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-muted);
+}
+
+.dashboard-action-primary {
+  border-color: var(--color-brand-100);
+  background: var(--color-brand-50);
+}
+
+.dashboard-action-primary:hover {
+  border-color: var(--color-brand-100);
+  background: var(--color-brand-100);
+}
+
+.dashboard-action-icon {
+  display: grid;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-brand-700);
+}
+
+.dashboard-action-icon svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.dashboard-action-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.dashboard-action-title {
+  color: var(--color-text);
+  font-weight: 650;
+}
+
+.dashboard-action-description {
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.dashboard-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.dashboard-secondary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.dashboard-secondary-action:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-muted);
+}
+
+.dashboard-secondary-action svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--color-brand-700);
+}
+
+.dashboard-transactions-heading {
+  align-items: center;
+}
+
+.dashboard-transaction-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.dashboard-transaction {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.dashboard-transaction-details {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.65fr) minmax(120px, 1fr) minmax(180px, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.dashboard-transaction-details > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-transaction-counterparty {
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+
+.dashboard-transaction-result {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-1);
+}
+
+.dashboard-footer {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.dashboard-merchant-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-height);
+  color: var(--color-brand-700);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.dashboard-merchant-link span {
+  flex: 1;
+}
+
+.dashboard-merchant-link:hover span {
+  text-decoration: underline;
+}
+
 .wallet-grid,
 .metrics-row {
   display: grid;
@@ -1096,6 +1311,18 @@ button.settings-item:hover {
   .content-area--form {
     max-width: 100%;
   }
+
+  .dashboard-primary-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dashboard-action:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .dashboard-transaction-details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 600px) {
@@ -1141,12 +1368,56 @@ button.settings-item:hover {
 
   .summary-grid,
   .wallet-grid,
+  .dashboard-wallet-grid,
   .metrics-row,
   .merchant-grid,
   .accounts-grid,
   .form-row,
   .action-grid {
     grid-template-columns: 1fr;
+  }
+
+  .dashboard-primary-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dashboard-action:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .dashboard-section-heading {
+    align-items: flex-start;
+  }
+
+  .dashboard-section-heading:not(.dashboard-transactions-heading) {
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .dashboard-section-heading p {
+    margin-top: 0;
+  }
+
+  .dashboard-action {
+    padding: var(--space-3);
+  }
+
+  .dashboard-transaction {
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .dashboard-transaction-details {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
+
+  .dashboard-transaction-result {
+    justify-items: end;
+  }
+
+  .dashboard-secondary-action {
+    flex: 1 1 0;
   }
 
   .merchant-card.full-width {
@@ -1194,8 +1465,13 @@ button.settings-item:hover {
 
   .merchant-actions,
   .currency-buttons,
-  .strength-requirements {
+  .strength-requirements,
+  .dashboard-primary-actions {
     grid-template-columns: 1fr;
+  }
+
+  .dashboard-action:last-child {
+    grid-column: auto;
   }
 }
 

@@ -11,12 +11,15 @@ const iconContent = {
       <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" />
     </>
   ),
+  deposit: <path d="M12 3v12m0 0 5-5m-5 5-5-5M4 20h16" />,
   qr: (
     <>
       <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3z" />
       <path d="M14 14h3v3h-3zm5 0h2m-7 5v2m5-4v4h2" />
     </>
   ),
+  send: <path d="M5 19 19 5m0 0h-7m7 0v7" />,
+  withdraw: <path d="M12 15V3m0 0 5 5m-5-5-5 5M4 20h16" />,
   scan: (
     <>
       <path d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3" />
