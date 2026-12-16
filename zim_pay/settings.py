@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 import os
 from pathlib import Path
 from typing import Any
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -21,13 +22,22 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv(
-    'DJANGO_SECRET_KEY',
-    'django-insecure-l6#g4!)dx=odtyym+-n-qgu!8^vnx%hb*=s4t2b3j=-m%ax6ou'
-)
+ENVIRONMENT = os.getenv('DJANGO_ENV', 'development').strip().lower()
+IS_PRODUCTION = ENVIRONMENT in ('production', 'prod')
+
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY')
+if IS_PRODUCTION and not SECRET_KEY:
+    raise ImproperlyConfigured(
+        'DJANGO_SECRET_KEY must be explicitly configured when DJANGO_ENV=production'
+    )
+if not SECRET_KEY:
+    SECRET_KEY = 'django-insecure-development-only'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('1', 'true', 'yes')
+DEBUG = (
+    os.getenv('DJANGO_DEBUG', 'false' if IS_PRODUCTION else 'true')
+    .lower() in ('1', 'true', 'yes')
+)
 
 ALLOWED_HOSTS = [
     host.strip() for host in os.getenv('DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost').split(',') if host.strip()
@@ -41,10 +51,18 @@ CORS_ALLOWED_ORIGINS = [
     ).split(',')
     if origin.strip()
 ]
+if '*' in CORS_ALLOWED_ORIGINS:
+    raise ImproperlyConfigured('Wildcard CORS origins are not permitted')
 
 # Enable open CORS for local development so frontend can reach the API from Vite.
-CORS_ALLOW_ALL_ORIGINS = DEBUG
+CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOW_CREDENTIALS = True
+
+ZIMPAY_ALLOW_DEPOSIT_WITHDRAWAL_SIMULATION = (
+    DEBUG and ENVIRONMENT == 'development'
+    and os.getenv('ZIMPAY_ALLOW_DEPOSIT_WITHDRAWAL_SIMULATION', 'true').lower()
+    in ('1', 'true', 'yes')
+)
 
 SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True

@@ -5,7 +5,17 @@ from rest_framework import permissions, status
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from accounts.models import User
-from .services import transfer_money, deposit_money, withdraw_money
+from .services import (
+    transfer_money,
+    deposit_money,
+    withdraw_money,
+    execute_idempotent,
+    IdempotencyConflict,
+    IdempotencyKeyRequired,
+    InvalidIdempotencyKey,
+    ExternalProviderUnavailable,
+    validate_idempotency_key,
+)
 from .serializers import (
     TransactionSerializer,
     SendMoneySerializer,
@@ -22,6 +32,18 @@ from core.responses import (
 )
 
 logger = logging.getLogger('zim_pay.transactions')
+
+
+def idempotency_key_error_response(request):
+    try:
+        validate_idempotency_key(request)
+    except (IdempotencyKeyRequired, InvalidIdempotencyKey) as exc:
+        return error_response(
+            message=str(exc),
+            status=status.HTTP_400_BAD_REQUEST,
+            code='INVALID_IDEMPOTENCY_KEY',
+        )
+    return None
 
 
 class SendMoneyView(APIView):
@@ -50,6 +72,9 @@ class SendMoneyView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        key_error = idempotency_key_error_response(request)
+        if key_error:
+            return key_error
         serializer = SendMoneySerializer(
             data=request.data,
             context={'request': request}
@@ -91,13 +116,35 @@ class SendMoneyView(APIView):
                 )
 
         try:
-            txn = transfer_money(request.user, receiver, amount, currency)
+            payload = {
+                'receiver_id': receiver.id,
+                'amount': str(amount),
+                'currency': currency,
+            }
+            txn = execute_idempotent(
+                request=request,
+                operation='send_money',
+                payload=payload,
+                function=lambda: transfer_money(request.user, receiver, amount, currency),
+            )
             return created_response(
                 {
                     'reference': txn.reference,
                     'transaction': TransactionSerializer(txn, context={'request': request}).data
                 },
                 message="Transfer successful"
+            )
+        except (IdempotencyKeyRequired, InvalidIdempotencyKey) as e:
+            return error_response(
+                message=str(e),
+                status=status.HTTP_400_BAD_REQUEST,
+                code='INVALID_IDEMPOTENCY_KEY',
+            )
+        except IdempotencyConflict as e:
+            return error_response(
+                message=str(e),
+                status=status.HTTP_409_CONFLICT,
+                code='IDEMPOTENCY_CONFLICT',
             )
         except ValueError as e:
             message = str(e)
@@ -132,17 +179,30 @@ class DepositMoneyView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        key_error = idempotency_key_error_response(request)
+        if key_error:
+            return key_error
         serializer = DepositSerializer(data=request.data)
         
         if not serializer.is_valid():
             return validation_error_response(serializer.errors)
 
         try:
-            txn = deposit_money(
-                user=request.user,
-                amount=serializer.validated_data.get('amount'),
-                currency=serializer.validated_data.get('currency'),
-                linked_account_id=serializer.validated_data.get('linked_account_id')
+            payload = {
+                'linked_account_id': serializer.validated_data.get('linked_account_id'),
+                'amount': str(serializer.validated_data.get('amount')),
+                'currency': serializer.validated_data.get('currency'),
+            }
+            txn = execute_idempotent(
+                request=request,
+                operation='deposit',
+                payload=payload,
+                function=lambda: deposit_money(
+                    user=request.user,
+                    amount=payload['amount'],
+                    currency=payload['currency'],
+                    linked_account_id=payload['linked_account_id'],
+                ),
             )
             return created_response(
                 {
@@ -151,6 +211,12 @@ class DepositMoneyView(APIView):
                 },
                 message="Deposit successful"
             )
+        except (IdempotencyKeyRequired, InvalidIdempotencyKey) as e:
+            return error_response(message=str(e), status=status.HTTP_400_BAD_REQUEST, code='INVALID_IDEMPOTENCY_KEY')
+        except IdempotencyConflict as e:
+            return error_response(message=str(e), status=status.HTTP_409_CONFLICT, code='IDEMPOTENCY_CONFLICT')
+        except ExternalProviderUnavailable as e:
+            return error_response(message=str(e), status=status.HTTP_503_SERVICE_UNAVAILABLE, code='EXTERNAL_PROVIDER_UNAVAILABLE')
         except ValueError as e:
             logger.warning('Deposit failed: %s', str(e), extra={'user_id': request.user.id})
             return error_response(message=str(e), code='TRANSACTION_FAILED')
@@ -178,6 +244,9 @@ class WithdrawMoneyView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        key_error = idempotency_key_error_response(request)
+        if key_error:
+            return key_error
         serializer = WithdrawSerializer(data=request.data)
         
         if not serializer.is_valid():
@@ -189,11 +258,21 @@ class WithdrawMoneyView(APIView):
             return error_response(pin_message, status=status.HTTP_400_BAD_REQUEST, code='INVALID_PIN')
 
         try:
-            txn = withdraw_money(
-                user=request.user,
-                amount=serializer.validated_data.get('amount'),
-                currency=serializer.validated_data.get('currency'),
-                linked_account_id=serializer.validated_data.get('linked_account_id')
+            payload = {
+                'linked_account_id': serializer.validated_data.get('linked_account_id'),
+                'amount': str(serializer.validated_data.get('amount')),
+                'currency': serializer.validated_data.get('currency'),
+            }
+            txn = execute_idempotent(
+                request=request,
+                operation='withdraw',
+                payload=payload,
+                function=lambda: withdraw_money(
+                    user=request.user,
+                    amount=payload['amount'],
+                    currency=payload['currency'],
+                    linked_account_id=payload['linked_account_id'],
+                ),
             )
             return created_response(
                 {
@@ -202,6 +281,12 @@ class WithdrawMoneyView(APIView):
                 },
                 message="Withdrawal successful"
             )
+        except (IdempotencyKeyRequired, InvalidIdempotencyKey) as e:
+            return error_response(message=str(e), status=status.HTTP_400_BAD_REQUEST, code='INVALID_IDEMPOTENCY_KEY')
+        except IdempotencyConflict as e:
+            return error_response(message=str(e), status=status.HTTP_409_CONFLICT, code='IDEMPOTENCY_CONFLICT')
+        except ExternalProviderUnavailable as e:
+            return error_response(message=str(e), status=status.HTTP_503_SERVICE_UNAVAILABLE, code='EXTERNAL_PROVIDER_UNAVAILABLE')
         except ValueError as e:
             logger.warning('Withdrawal failed: %s', str(e), extra={'user_id': request.user.id})
             return error_response(message=str(e), code='TRANSACTION_FAILED')

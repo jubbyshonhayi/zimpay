@@ -103,8 +103,7 @@ function ScanQRCode() {
         setScanError('No valid QR code detected. Try again.');
       }, 5000);
 
-    } catch (err) {
-      console.error('ScanQRCode: Failed to start scanner', err);
+    } catch {
       setScanError('Unable to access camera. Please allow camera permissions.');
       setScanning(false);
     }

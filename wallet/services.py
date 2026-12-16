@@ -3,6 +3,11 @@ from django.db import transaction
 from .models import Wallet
 
 
+def lock_wallets_in_pk_order(wallet_queryset):
+    """Lock a wallet queryset in the global ascending-primary-key order."""
+    return list(wallet_queryset.select_for_update().order_by('pk'))
+
+
 def get_user_personal_wallets(user):
     """Return all PERSONAL wallets for the given user."""
     return user.wallets.filter(wallet_type='PERSONAL').order_by('currency')
@@ -26,7 +31,7 @@ def ensure_default_personal_wallets(user):
 
 
 def ensure_merchant_wallets(merchant):
-    """Ensure a merchant has USD and ZWL MERCHANT wallets."""
+    """Provision merchant wallets during creation, outside financial transactions."""
     with transaction.atomic():
         Wallet.objects.get_or_create(
             user=merchant.user,

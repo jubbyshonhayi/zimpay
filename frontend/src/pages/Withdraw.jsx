@@ -3,8 +3,11 @@ import { Link } from 'react-router-dom';
 import { getUserWallets, getLinkedAccounts, withdrawMoney } from '../services/api';
 import Alert from '../components/Alert';
 import PinModal from '../components/PinModal';
+import PendingOperationNotice from '../components/PendingOperationNotice';
+import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
 
 function Withdraw() {
+  const idempotency = useIdempotencyKey('personal-withdrawal');
   const [currency, setCurrency] = useState('USD');
   const [amount, setAmount] = useState('');
   const [linkedAccountId, setLinkedAccountId] = useState('');
@@ -48,6 +51,14 @@ function Withdraw() {
     event.preventDefault();
     setError('');
     setSuccess('');
+    if (idempotency.canStartNew) {
+      setError('Start a new operation after correcting the rejected withdrawal.');
+      return;
+    }
+    if (idempotency.needsResume || idempotency.blockedOperation) {
+      setError('Resume the pending withdrawal before submitting.');
+      return;
+    }
 
     if (!linkedAccountId) {
       setError('Please select a linked account');
@@ -88,15 +99,18 @@ function Withdraw() {
         ...pendingPayload,
         transaction_pin
       };
-      const response = await withdrawMoney(payload);
+      const idempotencyKey = await idempotency.begin(payload);
+      const response = await withdrawMoney(payload, idempotencyKey);
       const reference = response.data.data?.reference || response.data?.reference || 'Withdrawal completed';
       setSuccess(`Withdrawal successful! Reference: ${reference}`);
+      idempotency.complete(idempotencyKey);
       setAmount('');
       setLinkedAccountId('');
       setPinModalOpen(false);
       setPendingPayload(null);
       await loadData();
     } catch (err) {
+      idempotency.fail(err);
       setPinError(err.message || 'Incorrect PIN.');
     } finally {
       setPinLoading(false);
@@ -114,6 +128,13 @@ function Withdraw() {
 
       {success && <Alert type="success">{success}</Alert>}
       {error && <Alert type="error">{error}</Alert>}
+      <PendingOperationNotice
+        needsResume={idempotency.needsResume}
+        canStartNew={idempotency.canStartNew}
+        blockedOperation={idempotency.blockedOperation}
+        onResume={idempotency.resume}
+        onStartNew={idempotency.startNew}
+      />
 
       {/* Currency Selector */}
       <div className="currency-selector">
@@ -123,7 +144,7 @@ function Withdraw() {
             type="button"
             className={`currency-btn ${currency === 'USD' ? 'active' : ''}`}
             onClick={() => setCurrency('USD')}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
             USD {currentWallet && `(${Number(currentWallet.balance).toFixed(2)})`}
           </button>
@@ -131,7 +152,7 @@ function Withdraw() {
             type="button"
             className={`currency-btn ${currency === 'ZWL' ? 'active' : ''}`}
             onClick={() => setCurrency('ZWL')}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
             ZWL {wallets?.zwl_wallet && `(${Number(wallets.zwl_wallet.balance).toFixed(2)})`}
           </button>
@@ -144,7 +165,7 @@ function Withdraw() {
           <select
             value={linkedAccountId}
             onChange={(e) => setLinkedAccountId(e.target.value)}
-            disabled={loading || filteredAccounts.length === 0}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume) || filteredAccounts.length === 0}
           >
             <option value="">Select an account</option>
             {filteredAccounts.map((acc) => (
@@ -171,7 +192,7 @@ function Withdraw() {
             step="0.01"
             min="0"
             max={currentWallet?.balance || 9999999}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           />
           {currentWallet && (
             <small>Available: {Number(currentWallet.balance).toFixed(2)} {currency}</small>
@@ -181,7 +202,7 @@ function Withdraw() {
         <button
           className="primary-button"
           type="submit"
-          disabled={loading || !linkedAccountId || !currentWallet}
+          disabled={loading || !linkedAccountId || !currentWallet || idempotency.needsResume || idempotency.blockedOperation || idempotency.canStartNew}
         >
           {loading ? `Withdrawing…` : `Withdraw ${currency}`}
         </button>
@@ -199,6 +220,7 @@ function Withdraw() {
         visible={pinModalOpen}
         onSubmit={handleConfirmPin}
         onClose={() => {
+          if (idempotency.attempted) return;
           setPinModalOpen(false);
           setPendingPayload(null);
           setPinError('');

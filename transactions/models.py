@@ -5,6 +5,34 @@ from wallet.models import Wallet
 User = settings.AUTH_USER_MODEL
 
 
+class IdempotencyRecord(models.Model):
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='idempotency_records',
+    )
+    operation = models.CharField(max_length=64)
+    key = models.CharField(max_length=128)
+    request_hash = models.CharField(max_length=64)
+    transaction = models.OneToOneField(
+        'Transaction',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='idempotency_record',
+    )
+    response_data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('user', 'operation', 'key'),
+                name='uniq_user_operation_idempotency_key',
+            )
+        ]
+
+
 class Transaction(models.Model):
     STATUS_CHOICES = (
         ('PENDING', 'Pending'),

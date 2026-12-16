@@ -10,6 +10,8 @@ import {
 } from '../services/api';
 import Alert from '../components/Alert';
 import PinModal from '../components/PinModal';
+import PendingOperationNotice from '../components/PendingOperationNotice';
+import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
 
 const ACTION_COPY = {
   deposit: {
@@ -43,6 +45,12 @@ function MerchantMoneyAction() {
   const copy = ACTION_COPY[action] || ACTION_COPY.deposit;
   const needsLinkedAccount = action === 'deposit' || action === 'withdraw';
   const needsPin = action === 'withdraw' || action === 'transfer-to-personal';
+  const operation = {
+    deposit: 'merchant-deposit',
+    withdraw: 'merchant-withdrawal',
+    'transfer-to-personal': 'merchant-transfer-to-personal',
+  }[action] || 'merchant-money-action';
+  const idempotency = useIdempotencyKey(operation);
 
   const [merchant, setMerchant] = useState(null);
   const [linkedAccounts, setLinkedAccounts] = useState([]);
@@ -128,19 +136,20 @@ function MerchantMoneyAction() {
     return payload;
   };
 
-  const submitPayload = async (payload) => {
+  const submitPayload = async (payload, idempotencyKey) => {
     if (action === 'deposit') {
-      return merchantDeposit(payload);
+      return merchantDeposit(payload, idempotencyKey);
     }
     if (action === 'withdraw') {
-      return merchantWithdraw(payload);
+      return merchantWithdraw(payload, idempotencyKey);
     }
-    return merchantTransferToPersonal(payload);
+    return merchantTransferToPersonal(payload, idempotencyKey);
   };
 
-  const finishSuccess = async (response) => {
+  const finishSuccess = async (response, idempotencyKey) => {
     const data = response.data?.data || response.data;
     setSuccess(`${copy.success} Reference: ${data.reference || data.transaction?.reference || 'completed'}`);
+    idempotency.complete(idempotencyKey);
     setAmount('');
     setLinkedAccountId('');
     setPendingPayload(null);
@@ -153,6 +162,14 @@ function MerchantMoneyAction() {
     setError('');
     setSuccess('');
     setPinError('');
+    if (idempotency.canStartNew) {
+      setError('Start a new operation after correcting the rejected transaction.');
+      return;
+    }
+    if (idempotency.needsResume || idempotency.blockedOperation) {
+      setError('Resume the pending financial operation before submitting.');
+      return;
+    }
 
     let payload;
     try {
@@ -170,9 +187,11 @@ function MerchantMoneyAction() {
 
     setLoading(true);
     try {
-      const response = await submitPayload(payload);
-      await finishSuccess(response);
+      const idempotencyKey = await idempotency.begin(payload);
+      const response = await submitPayload(payload, idempotencyKey);
+      await finishSuccess(response, idempotencyKey);
     } catch (err) {
+      idempotency.fail(err);
       setError(err.message || 'Unable to complete merchant action.');
     } finally {
       setLoading(false);
@@ -189,9 +208,12 @@ function MerchantMoneyAction() {
     setPinError('');
 
     try {
-      const response = await submitPayload({ ...pendingPayload, transaction_pin });
-      await finishSuccess(response);
+      const payload = { ...pendingPayload, transaction_pin };
+      const idempotencyKey = await idempotency.begin(payload);
+      const response = await submitPayload(payload, idempotencyKey);
+      await finishSuccess(response, idempotencyKey);
     } catch (err) {
+      idempotency.fail(err);
       setPinError(err.message || 'Incorrect PIN.');
     } finally {
       setLoading(false);
@@ -218,6 +240,13 @@ function MerchantMoneyAction() {
 
       {success && <Alert type="success">{success}</Alert>}
       {error && <Alert type="error">{error}</Alert>}
+      <PendingOperationNotice
+        needsResume={idempotency.needsResume}
+        canStartNew={idempotency.canStartNew}
+        blockedOperation={idempotency.blockedOperation}
+        onResume={idempotency.resume}
+        onStartNew={idempotency.startNew}
+      />
 
       <div className="currency-selector">
         <label>Select currency:</label>
@@ -226,7 +255,7 @@ function MerchantMoneyAction() {
             type="button"
             className={`currency-btn ${currency === 'USD' ? 'active' : ''}`}
             onClick={() => setCurrency('USD')}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
             USD {merchant?.wallets && `(${Number(merchant.wallets.find((wallet) => wallet.currency === 'USD')?.balance || 0).toFixed(2)})`}
           </button>
@@ -234,7 +263,7 @@ function MerchantMoneyAction() {
             type="button"
             className={`currency-btn ${currency === 'ZWL' ? 'active' : ''}`}
             onClick={() => setCurrency('ZWL')}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
             ZWL {merchant?.wallets && `(${Number(merchant.wallets.find((wallet) => wallet.currency === 'ZWL')?.balance || 0).toFixed(2)})`}
           </button>
@@ -248,7 +277,7 @@ function MerchantMoneyAction() {
             <select
               value={linkedAccountId}
               onChange={(event) => setLinkedAccountId(event.target.value)}
-              disabled={loading || filteredAccounts.length === 0}
+              disabled={loading || (idempotency.attempted && !idempotency.needsResume) || filteredAccounts.length === 0}
             >
               <option value="">Select an account</option>
               {filteredAccounts.map((account) => (
@@ -275,7 +304,7 @@ function MerchantMoneyAction() {
             step="0.01"
             min="0"
             max={action !== 'deposit' ? currentWallet?.balance || 9999999 : undefined}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           />
           {currentWallet && <small>Merchant balance: {Number(currentWallet.balance).toFixed(2)} {currency}</small>}
         </label>
@@ -283,9 +312,16 @@ function MerchantMoneyAction() {
         <button
           className="primary-button"
           type="submit"
-          disabled={loading || (needsLinkedAccount && !linkedAccountId)}
+          disabled={
+            loading ||
+            (needsLinkedAccount && !linkedAccountId) ||
+            idempotency.needsResume ||
+            idempotency.blockedOperation ||
+            idempotency.canStartNew ||
+            (idempotency.attempted && needsPin)
+          }
         >
-          {loading ? 'Processing...' : copy.button}
+          {loading ? 'Processing...' : idempotency.key ? `Retry ${copy.button}` : copy.button}
         </button>
       </form>
 
@@ -293,7 +329,7 @@ function MerchantMoneyAction() {
         <p>{copy.info}</p>
       </div>
 
-      <button className="secondary-button" type="button" onClick={() => navigate('/merchant-dashboard')}>
+      <button className="secondary-button" type="button" onClick={() => navigate('/merchant-dashboard')} disabled={idempotency.attempted}>
         Back to Merchant Dashboard
       </button>
 
@@ -301,6 +337,7 @@ function MerchantMoneyAction() {
         visible={pinModalOpen}
         onSubmit={handleConfirmPin}
         onClose={() => {
+          if (idempotency.attempted) return;
           setPinModalOpen(false);
           setPendingPayload(null);
           setPinError('');

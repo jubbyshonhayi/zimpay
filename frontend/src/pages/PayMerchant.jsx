@@ -4,8 +4,11 @@ import { payMerchant, getUserWallets, lookupMerchant } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import Alert from '../components/Alert';
 import PinModal from '../components/PinModal';
+import PendingOperationNotice from '../components/PendingOperationNotice';
+import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
 
 function PayMerchant() {
+  const idempotency = useIdempotencyKey('merchant-payment');
   const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -38,8 +41,7 @@ function PayMerchant() {
     try {
       const response = await getUserWallets();
       setWallets(response.data?.data || response.data);
-    } catch (err) {
-      console.error('Failed to fetch wallets:', err);
+    } catch {
     }
   };
 
@@ -75,6 +77,16 @@ function PayMerchant() {
     setLoading(true);
     setError('');
     setSuccess('');
+    if (idempotency.canStartNew) {
+      setError('Start a new operation after correcting the rejected payment.');
+      setLoading(false);
+      return;
+    }
+    if (idempotency.needsResume || idempotency.blockedOperation) {
+      setError('Resume the pending merchant payment before submitting.');
+      setLoading(false);
+      return;
+    }
 
     if (!formData.merchant_id && !formData.qr_data) {
       setError('Enter a Merchant ID or scan a merchant QR code to continue.');
@@ -148,10 +160,12 @@ function PayMerchant() {
       if (!payload.qr_data) {
         delete payload.qr_data;
       }
-      const response = await payMerchant(payload);
+      const idempotencyKey = await idempotency.begin(payload);
+      const response = await payMerchant(payload, idempotencyKey);
       const data = response.data?.data || response.data;
 
       setSuccess(`Payment successful. Reference: ${data.reference || data.transaction?.reference || 'completed'}`);
+      idempotency.complete(idempotencyKey);
 
       setFormData({
         merchant_id: '',
@@ -163,6 +177,7 @@ function PayMerchant() {
       setPendingPayload(null);
       fetchWallets();
     } catch (err) {
+      idempotency.fail(err);
       setPinError(err.message || 'Incorrect PIN.');
     } finally {
       setPinLoading(false);
@@ -191,6 +206,13 @@ function PayMerchant() {
 
       {error && <Alert type="error">{error}</Alert>}
       {success && <Alert type="success">{success}</Alert>}
+      <PendingOperationNotice
+        needsResume={idempotency.needsResume}
+        canStartNew={idempotency.canStartNew}
+        blockedOperation={idempotency.blockedOperation}
+        onResume={idempotency.resume}
+        onStartNew={idempotency.startNew}
+      />
 
       <form onSubmit={handleSubmit} className="form-card">
         {/* Merchant ID Input */}
@@ -204,6 +226,7 @@ function PayMerchant() {
             name="merchant_id"
             value={formData.merchant_id}
             onChange={handleChange}
+            disabled={idempotency.attempted && !idempotency.needsResume}
             className="form-input"
             placeholder="Enter merchant ID (e.g., M123ABC)"
           />
@@ -214,7 +237,7 @@ function PayMerchant() {
             type="button"
             className="secondary-button small"
             onClick={() => navigate('/scan', { state: { scanTarget: 'merchant' } })}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
             Scan merchant QR
           </button>
@@ -239,6 +262,7 @@ function PayMerchant() {
               name="amount"
               value={formData.amount}
               onChange={handleChange}
+              disabled={idempotency.attempted && !idempotency.needsResume}
               className="form-input"
               placeholder="0.00"
               min="0.01"
@@ -256,6 +280,7 @@ function PayMerchant() {
               name="currency"
               value={formData.currency}
               onChange={handleChange}
+              disabled={idempotency.attempted && !idempotency.needsResume}
               className="form-select"
               required
             >
@@ -275,14 +300,22 @@ function PayMerchant() {
             type="button"
             onClick={() => navigate('/dashboard')}
             className="secondary-button"
-            disabled={loading}
+            disabled={loading || idempotency.attempted}
           >
             Cancel
           </button>
           <button
             type="submit"
             className="primary-button"
-            disabled={loading || !formData.amount || (!formData.merchant_id && !formData.qr_data)}
+            disabled={
+              loading ||
+              !formData.amount ||
+              (!formData.merchant_id && !formData.qr_data) ||
+              idempotency.needsResume ||
+              idempotency.blockedOperation ||
+              idempotency.canStartNew ||
+              idempotency.attempted
+            }
           >
             {loading ? 'Processing Payment…' : 'Pay Now'}
           </button>
@@ -293,6 +326,7 @@ function PayMerchant() {
         visible={pinModalOpen}
         onSubmit={handleConfirmPin}
         onClose={() => {
+          if (idempotency.attempted) return;
           setPinModalOpen(false);
           setPendingPayload(null);
           setPinError('');

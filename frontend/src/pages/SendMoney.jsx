@@ -3,8 +3,11 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { getUserWallets, lookupUser, sendMoney } from '../services/api';
 import Alert from '../components/Alert';
 import PinModal from '../components/PinModal';
+import PendingOperationNotice from '../components/PendingOperationNotice';
+import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
 
 function SendMoney() {
+  const idempotency = useIdempotencyKey('personal-send');
   const navigate = useNavigate();
   const location = useLocation();
   const [receiver, setReceiver] = useState(location.state?.receiver || '');
@@ -41,6 +44,14 @@ function SendMoney() {
     event.preventDefault();
     setError('');
     setSuccess('');
+    if (idempotency.canStartNew) {
+      setError('Start a new operation after correcting the rejected transfer.');
+      return;
+    }
+    if (idempotency.needsResume || idempotency.blockedOperation) {
+      setError('Resume the pending transfer before submitting.');
+      return;
+    }
 
     if (!receiver.trim() || !amount) {
       setError('Recipient phone number and amount are required.');
@@ -97,15 +108,18 @@ function SendMoney() {
         ...pendingPayload,
         transaction_pin
       };
-      const response = await sendMoney(payload);
+      const idempotencyKey = await idempotency.begin(payload);
+      const response = await sendMoney(payload, idempotencyKey);
       const reference = response.data.data?.reference || response.data?.reference || 'Transaction completed';
       setSuccess(`${currency} payment sent successfully! Reference: ${reference}`);
+      idempotency.complete(idempotencyKey);
       setReceiver('');
       setAmount('');
       setPinModalOpen(false);
       setPendingPayload(null);
       await loadWallets();
     } catch (err) {
+      idempotency.fail(err);
       setPinError(err.message || 'Incorrect PIN.');
     } finally {
       setPinLoading(false);
@@ -123,6 +137,13 @@ function SendMoney() {
 
       {success && <Alert type="success">{success}</Alert>}
       {error && <Alert type="error">{error}</Alert>}
+      <PendingOperationNotice
+        needsResume={idempotency.needsResume}
+        canStartNew={idempotency.canStartNew}
+        blockedOperation={idempotency.blockedOperation}
+        onResume={idempotency.resume}
+        onStartNew={idempotency.startNew}
+      />
 
       {/* Currency Selector */}
       {receiverDisplayName && (
@@ -138,7 +159,7 @@ function SendMoney() {
             type="button"
             className={`currency-btn ${currency === 'USD' ? 'active' : ''}`}
             onClick={() => setCurrency('USD')}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
             USD {currentWallet && `(${Number(currentWallet.balance).toFixed(2)})`}
           </button>
@@ -146,7 +167,7 @@ function SendMoney() {
             type="button"
             className={`currency-btn ${currency === 'ZWL' ? 'active' : ''}`}
             onClick={() => setCurrency('ZWL')}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
             ZWL {wallets?.zwl_wallet && `(${Number(wallets.zwl_wallet.balance).toFixed(2)})`}
           </button>
@@ -161,7 +182,7 @@ function SendMoney() {
             placeholder="+263712345678"
             value={receiver}
             onChange={(event) => setReceiver(event.target.value)}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           />
         </label>
 
@@ -175,7 +196,7 @@ function SendMoney() {
             step="0.01"
             min="0"
             max={currentWallet?.balance || 9999999}
-            disabled={loading}
+            disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           />
           {currentWallet && (
             <small>Available: {Number(currentWallet.balance).toFixed(2)} {currency}</small>
@@ -185,7 +206,7 @@ function SendMoney() {
         <button 
           className="primary-button" 
           type="submit" 
-          disabled={loading || !currentWallet}
+          disabled={loading || !currentWallet || idempotency.needsResume || idempotency.blockedOperation || idempotency.canStartNew || idempotency.attempted}
         >
           {loading ? `Sending ${currency}…` : `Send ${currency}`}
         </button>
@@ -203,6 +224,7 @@ function SendMoney() {
         visible={pinModalOpen}
         onSubmit={handleConfirmPin}
         onClose={() => {
+          if (idempotency.attempted) return;
           setPinModalOpen(false);
           setPendingPayload(null);
           setPinError('');

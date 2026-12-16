@@ -14,8 +14,7 @@ export function AuthProvider({ children }) {
     }
     try {
       return JSON.parse(value);
-    } catch (error) {
-      console.error('AuthContext: Failed to parse localStorage value:', value, error);
+    } catch {
       return null;
     }
   };
@@ -48,7 +47,6 @@ export function AuthProvider({ children }) {
         const userData = responseData?.data?.user || responseData?.user;
 
         if (!userData || typeof userData !== 'object') {
-          console.error('AuthContext: Invalid user data received from API', responseData);
           logout();
           return;
         }
@@ -62,8 +60,7 @@ export function AuthProvider({ children }) {
 
         setUser(normalizedUser);
         localStorage.setItem('zimPayUser', JSON.stringify(normalizedUser));
-      } catch (error) {
-        console.error('AuthContext: Failed to load user data:', error);
+      } catch {
         logout();
       } finally {
         setLoading(false);
@@ -75,13 +72,7 @@ export function AuthProvider({ children }) {
 
   const setAuthState = (authToken, currentUser) => {
     if (!authToken || !currentUser) {
-      console.error('AuthContext: Invalid auth data provided to setAuthState');
       return;
-    }
-
-    // Validate user object structure
-    if (!currentUser.full_name || !currentUser.phone_number) {
-      console.warn('AuthContext: User object missing required fields:', currentUser);
     }
 
     localStorage.setItem('zimPayToken', authToken);
@@ -101,7 +92,6 @@ export function AuthProvider({ children }) {
       
       // Backend returns: {success, message, data: {token, user}}
       const responseData = response.data;
-      console.debug('AuthContext: Login response structure:', responseData);
       const isSuccess = responseData?.status === 'success' || responseData?.success === true;
 
       if (!isSuccess || !responseData?.data) {
@@ -111,7 +101,6 @@ export function AuthProvider({ children }) {
       const { token: authToken, user: userData } = responseData.data;
 
       if (!authToken || !userData) {
-        console.error('AuthContext: Missing token or user data in response:', responseData.data);
         throw new Error('Invalid response from login API: missing token or user');
       }
 
@@ -126,7 +115,6 @@ export function AuthProvider({ children }) {
       setAuthState(authToken, userData_safe);
       return userData_safe;
     } catch (error) {
-      console.error('AuthContext: Login failed:', error.message, error);
       throw error;
     }
   };
@@ -141,7 +129,6 @@ export function AuthProvider({ children }) {
       
       // Backend returns: {success, message, data: {token, user}}
       const responseData = response.data;
-      console.debug('AuthContext: Register response structure:', responseData);
       const isSuccess = responseData?.status === 'success' || responseData?.success === true;
 
       if (!isSuccess || !responseData?.data) {
@@ -151,7 +138,6 @@ export function AuthProvider({ children }) {
       const { token: authToken, user: userData } = responseData.data;
 
       if (!authToken || !userData) {
-        console.error('AuthContext: Missing token or user data in response:', responseData.data);
         throw new Error('Invalid response from register API: missing token or user');
       }
 
@@ -166,7 +152,6 @@ export function AuthProvider({ children }) {
       setAuthState(authToken, userData_safe);
       return userData_safe;
     } catch (error) {
-      console.error('AuthContext: Registration failed:', error.message, error);
       throw error;
     }
   };

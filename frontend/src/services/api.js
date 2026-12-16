@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { requireIdempotencyKey } from '../utils/idempotency';
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8000';
 
@@ -9,6 +10,15 @@ const api = axios.create({
   }
 });
 
+function withIdempotency(config, idempotencyKey) {
+  const key = requireIdempotencyKey(idempotencyKey);
+  config.headers = {
+    ...(config.headers || {}),
+    'Idempotency-Key': key,
+  };
+  return config;
+}
+
 api.interceptors.request.use((config) => {
   config = config || {};
   config.headers = config.headers || {};
@@ -18,13 +28,11 @@ api.interceptors.request.use((config) => {
     config.headers.Authorization = `Bearer ${token}`;
   }
 
-  console.debug('[API] Request', config.method?.toUpperCase(), config.url, config.data || config.params || '');
   return config;
 });
 
 api.interceptors.response.use(
   (response) => {
-    console.debug('[API] Response', response.status, response.config.url, response.data);
     return response;
   },
   (error) => {
@@ -63,13 +71,6 @@ api.interceptors.response.use(
     } else if (error.message) {
       message = error.message;
     }
-
-    console.error('[API] Error', {
-      url: error.config?.url,
-      status: response?.status,
-      message,
-      response: response?.data
-    });
 
     return Promise.reject({
       status: response?.status,
@@ -133,20 +134,20 @@ export function getPersonalWalletBalance(currency) {
 
 // ============ TRANSACTION ENDPOINTS ============
 
-export function sendMoney(payload) {
-  return api.post('/api/send/', payload);
+export function sendMoney(payload, idempotencyKey) {
+  return api.post('/api/send/', payload, withIdempotency({}, idempotencyKey));
 }
 
 export function lookupUser(phone) {
   return api.get('/api/users/lookup/', { params: { phone } });
 }
 
-export function depositMoney(payload) {
-  return api.post('/api/deposit/', payload);
+export function depositMoney(payload, idempotencyKey) {
+  return api.post('/api/deposit/', payload, withIdempotency({}, idempotencyKey));
 }
 
-export function withdrawMoney(payload) {
-  return api.post('/api/withdraw/', payload);
+export function withdrawMoney(payload, idempotencyKey) {
+  return api.post('/api/withdraw/', payload, withIdempotency({}, idempotencyKey));
 }
 
 export function getTransactions(params = {}) {
@@ -193,12 +194,12 @@ export function getMyMerchant() {
   return api.get('/api/merchants/me/');
 }
 
-export function payMerchant(payload) {
-  return api.post('/api/payments/merchant/', payload);
+export function payMerchant(payload, idempotencyKey) {
+  return api.post('/api/payments/merchant/', payload, withIdempotency({}, idempotencyKey));
 }
 
-export function merchantWithdraw(payload) {
-  return api.post('/api/merchants/withdraw/', payload);
+export function merchantWithdraw(payload, idempotencyKey) {
+  return api.post('/api/merchants/withdraw/', payload, withIdempotency({}, idempotencyKey));
 }
 
 export function getMerchantSummary() {
@@ -225,14 +226,14 @@ export function updateMerchant(payload) {
   return api.patch('/api/merchant/settings/', payload);
 }
 
-export function merchantScanToPay(payload) {
-  return api.post('/api/merchant/scan-to-pay/', payload);
+export function merchantScanToPay(payload, idempotencyKey) {
+  return api.post('/api/merchant/scan-to-pay/', payload, withIdempotency({}, idempotencyKey));
 }
 
-export function merchantDeposit(payload) {
-  return api.post('/api/merchant/deposit/', payload);
+export function merchantDeposit(payload, idempotencyKey) {
+  return api.post('/api/merchant/deposit/', payload, withIdempotency({}, idempotencyKey));
 }
 
-export function merchantTransferToPersonal(payload) {
-  return api.post('/api/merchant/transfer-to-personal/', payload);
+export function merchantTransferToPersonal(payload, idempotencyKey) {
+  return api.post('/api/merchant/transfer-to-personal/', payload, withIdempotency({}, idempotencyKey));
 }

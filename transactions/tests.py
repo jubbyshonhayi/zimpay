@@ -1,0 +1,351 @@
+from decimal import Decimal
+
+from django.test import TestCase
+
+from accounts.models import User
+from merchants.models import Merchant
+from transactions.models import Transaction
+from transactions.services import merchant_withdraw, process_transaction
+from wallet.models import Wallet
+from wallet.services import lock_wallets_in_pk_order
+
+
+class ProcessTransactionIntegrityTests(TestCase):
+    def setUp(self):
+        self.sender = User.objects.create_user(
+            phone_number='+263770000101',
+            password='TestPass123!',
+            full_name='Personal Sender',
+        )
+        self.receiver = User.objects.create_user(
+            phone_number='+263770000102',
+            password='TestPass123!',
+            full_name='Personal Receiver',
+        )
+        self.merchant_owner = User.objects.create_user(
+            phone_number='+263770000103',
+            password='TestPass123!',
+            full_name='Merchant One Owner',
+        )
+        self.other_merchant_owner = User.objects.create_user(
+            phone_number='+263770000104',
+            password='TestPass123!',
+            full_name='Merchant Two Owner',
+        )
+        self.merchant = Merchant.objects.create(
+            user=self.merchant_owner,
+            business_name='Merchant One',
+        )
+        self.other_merchant = Merchant.objects.create(
+            user=self.other_merchant_owner,
+            business_name='Merchant Two',
+        )
+
+        self.sender_wallet = self.personal_wallet(self.sender)
+        self.sender_wallet.balance = Decimal('100.00')
+        self.sender_wallet.save(update_fields=['balance'])
+
+        self.receiver_wallet = self.personal_wallet(self.receiver)
+        self.receiver_wallet.balance = Decimal('10.00')
+        self.receiver_wallet.save(update_fields=['balance'])
+
+        self.merchant_wallet = self.merchant_wallet_for(self.merchant)
+        self.merchant_wallet.balance = Decimal('20.00')
+        self.merchant_wallet.save(update_fields=['balance'])
+
+        self.other_merchant_wallet = self.merchant_wallet_for(self.other_merchant)
+        self.other_merchant_wallet.balance = Decimal('30.00')
+        self.other_merchant_wallet.save(update_fields=['balance'])
+
+    def personal_wallet(self, user):
+        return Wallet.objects.get(
+            user=user,
+            currency='USD',
+            wallet_type='PERSONAL',
+        )
+
+    def merchant_wallet_for(self, merchant):
+        return Wallet.objects.get(
+            user=merchant.user,
+            currency='USD',
+            wallet_type='MERCHANT',
+        )
+
+    def test_wallet_lock_helper_returns_rows_in_primary_key_order(self):
+        wallets = lock_wallets_in_pk_order(
+            Wallet.objects.filter(pk__in=[self.receiver_wallet.pk, self.sender_wallet.pk])
+        )
+
+        self.assertEqual(
+            [wallet.pk for wallet in wallets],
+            sorted([self.receiver_wallet.pk, self.sender_wallet.pk]),
+        )
+
+    def assert_rejected_without_balance_changes(
+        self,
+        *,
+        sender_wallet,
+        receiver_wallet,
+        user,
+        expected_message=None,
+        **context,
+    ):
+        sender_balance = sender_wallet.balance
+        receiver_balance = receiver_wallet.balance
+        sender_total_received = sender_wallet.total_received
+        receiver_total_received = receiver_wallet.total_received
+
+        if expected_message is None:
+            error_assertion = self.assertRaises(ValueError)
+        else:
+            error_assertion = self.assertRaisesMessage(ValueError, expected_message)
+        with error_assertion:
+            process_transaction(
+                sender_wallet=sender_wallet,
+                receiver_wallet=receiver_wallet,
+                amount=Decimal('5.00'),
+                transaction_type='MERCHANT_PAYMENT',
+                user=user,
+                **context,
+            )
+
+        sender_wallet.refresh_from_db()
+        receiver_wallet.refresh_from_db()
+        self.assertEqual(sender_wallet.balance, sender_balance)
+        self.assertEqual(receiver_wallet.balance, receiver_balance)
+        self.assertEqual(sender_wallet.total_received, sender_total_received)
+        self.assertEqual(receiver_wallet.total_received, receiver_total_received)
+        self.assertEqual(Transaction.objects.count(), 0)
+
+    def test_personal_to_personal_derives_receiver_and_records_user_types(self):
+        txn = process_transaction(
+            sender_wallet=self.sender_wallet,
+            receiver_wallet=self.receiver_wallet,
+            amount=Decimal('5.00'),
+            transaction_type='SEND',
+            user=self.sender,
+        )
+
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('95.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('15.00'))
+        self.assertEqual(txn.sender_user_id, self.sender.pk)
+        self.assertEqual(txn.receiver_user_id, self.receiver.pk)
+        self.assertEqual(txn.sender_type, 'USER')
+        self.assertEqual(txn.receiver_type, 'USER')
+        self.assertIsNone(txn.sender_merchant_id)
+        self.assertIsNone(txn.receiver_merchant_id)
+        self.assertEqual(txn.status, 'SUCCESS')
+
+    def test_personal_to_merchant_derives_merchant_and_updates_total_received(self):
+        txn = process_transaction(
+            sender_wallet=self.sender_wallet,
+            receiver_wallet=self.merchant_wallet,
+            amount=Decimal('7.00'),
+            transaction_type='MERCHANT_PAYMENT',
+            user=self.sender,
+        )
+
+        self.sender_wallet.refresh_from_db()
+        self.merchant_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('93.00'))
+        self.assertEqual(self.merchant_wallet.balance, Decimal('27.00'))
+        self.assertEqual(self.merchant_wallet.total_received, Decimal('7.00'))
+        self.assertEqual(txn.sender_type, 'USER')
+        self.assertEqual(txn.receiver_type, 'MERCHANT')
+        self.assertIsNone(txn.sender_merchant_id)
+        self.assertEqual(txn.receiver_merchant_id, self.merchant.pk)
+        self.assertIsNone(txn.receiver_user_id)
+
+    def test_personal_payment_to_paused_merchant_is_rejected(self):
+        self.merchant.is_active = False
+        self.merchant.save(update_fields=['is_active'])
+
+        self.assert_rejected_without_balance_changes(
+            sender_wallet=self.sender_wallet,
+            receiver_wallet=self.merchant_wallet,
+            user=self.sender,
+            expected_message="currently paused",
+        )
+
+    def test_merchant_payment_to_paused_merchant_is_rejected(self):
+        self.other_merchant.is_active = False
+        self.other_merchant.save(update_fields=['is_active'])
+
+        self.assert_rejected_without_balance_changes(
+            sender_wallet=self.merchant_wallet,
+            receiver_wallet=self.other_merchant_wallet,
+            user=self.merchant_owner,
+            expected_message="currently paused",
+        )
+
+    def test_merchant_to_personal_derives_sender_merchant_and_receiver_user(self):
+        txn = process_transaction(
+            sender_wallet=self.merchant_wallet,
+            receiver_wallet=self.receiver_wallet,
+            amount=Decimal('6.00'),
+            transaction_type='MERCHANT_PAYMENT',
+            user=self.merchant_owner,
+        )
+
+        self.merchant_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.merchant_wallet.balance, Decimal('14.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('16.00'))
+        self.assertEqual(self.merchant_wallet.total_received, Decimal('0.00'))
+        self.assertEqual(txn.sender_user_id, self.merchant_owner.pk)
+        self.assertEqual(txn.receiver_user_id, self.receiver.pk)
+        self.assertEqual(txn.sender_type, 'MERCHANT')
+        self.assertEqual(txn.receiver_type, 'USER')
+        self.assertEqual(txn.sender_merchant_id, self.merchant.pk)
+        self.assertIsNone(txn.receiver_merchant_id)
+
+    def test_merchant_withdraw_uses_ordered_shared_transaction_processing(self):
+        personal_wallet = self.personal_wallet(self.merchant_owner)
+        txn = merchant_withdraw(
+            self.merchant_owner,
+            Decimal('5.00'),
+            currency='USD',
+        )
+
+        self.merchant_wallet.refresh_from_db()
+        personal_wallet.refresh_from_db()
+        self.assertEqual(self.merchant_wallet.balance, Decimal('15.00'))
+        self.assertEqual(personal_wallet.balance, Decimal('5.00'))
+        self.assertEqual(txn.transaction_type, 'MERCHANT_TRANSFER_TO_PERSONAL')
+        self.assertEqual(txn.sender_wallet_id, self.merchant_wallet.pk)
+        self.assertEqual(txn.receiver_wallet_id, personal_wallet.pk)
+        self.assertEqual(txn.sender_merchant_id, self.merchant.pk)
+        self.assertEqual(txn.status, 'SUCCESS')
+
+    def test_merchant_sender_is_checked_without_optional_context(self):
+        self.assert_rejected_without_balance_changes(
+            sender_wallet=self.merchant_wallet,
+            receiver_wallet=self.receiver_wallet,
+            user=self.other_merchant_owner,
+        )
+
+    def test_merchant_receiver_relationship_is_checked_without_optional_context(self):
+        malformed_wallet = Wallet.objects.create(
+            user=self.receiver,
+            merchant=self.merchant,
+            currency='USD',
+            wallet_type='MERCHANT',
+            balance=Decimal('15.00'),
+        )
+        self.assert_rejected_without_balance_changes(
+            sender_wallet=self.sender_wallet,
+            receiver_wallet=malformed_wallet,
+            user=self.sender,
+        )
+
+    def test_incorrect_merchant_context_is_rejected(self):
+        with self.subTest(context='receiver'):
+            self.assert_rejected_without_balance_changes(
+                sender_wallet=self.sender_wallet,
+                receiver_wallet=self.merchant_wallet,
+                user=self.sender,
+                receiver_merchant=self.other_merchant,
+            )
+
+        with self.subTest(context='sender'):
+            self.assert_rejected_without_balance_changes(
+                sender_wallet=self.merchant_wallet,
+                receiver_wallet=self.receiver_wallet,
+                user=self.merchant_owner,
+                sender_merchant=self.other_merchant,
+            )
+
+    def test_incorrect_personal_receiver_is_rejected(self):
+        self.assert_rejected_without_balance_changes(
+            sender_wallet=self.sender_wallet,
+            receiver_wallet=self.receiver_wallet,
+            user=self.sender,
+            receiver_user=self.other_merchant_owner,
+        )
+
+    def test_explicit_types_must_match_wallet_relationships(self):
+        with self.assertRaisesMessage(ValueError, 'Sender type'):
+            process_transaction(
+                sender_wallet=self.merchant_wallet,
+                receiver_wallet=self.receiver_wallet,
+                amount=Decimal('5.00'),
+                transaction_type='MERCHANT_PAYMENT',
+                user=self.merchant_owner,
+                sender_type='USER',
+            )
+
+        self.merchant_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.merchant_wallet.balance, Decimal('20.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('10.00'))
+        self.assertEqual(Transaction.objects.count(), 0)
+
+    def test_insufficient_balance_does_not_create_transaction_or_change_balances(self):
+        self.sender_wallet.balance = Decimal('2.00')
+        self.sender_wallet.save(update_fields=['balance'])
+
+        with self.assertRaisesMessage(ValueError, 'Insufficient balance'):
+            process_transaction(
+                sender_wallet=self.sender_wallet,
+                receiver_wallet=self.receiver_wallet,
+                amount=Decimal('5.00'),
+                transaction_type='SEND',
+                user=self.sender,
+            )
+
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('2.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('10.00'))
+        self.assertEqual(Transaction.objects.count(), 0)
+
+    def test_non_positive_and_non_numeric_amounts_are_rejected_without_changes(self):
+        for amount in (Decimal('0'), Decimal('NaN'), 'not-a-number'):
+            with self.subTest(amount=amount):
+                with self.assertRaises(ValueError):
+                    process_transaction(
+                        sender_wallet=self.sender_wallet,
+                        receiver_wallet=self.receiver_wallet,
+                        amount=amount,
+                        transaction_type='SEND',
+                        user=self.sender,
+                    )
+
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('100.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('10.00'))
+        self.assertEqual(Transaction.objects.count(), 0)
+
+    def test_invalid_wallet_types_are_rejected(self):
+        for wallet in (self.sender_wallet, self.receiver_wallet):
+            with self.subTest(wallet=wallet.pk):
+                original_type = wallet.wallet_type
+                wallet.wallet_type = 'INVALID'
+                wallet.save(update_fields=['wallet_type'])
+                try:
+                    self.assert_rejected_without_balance_changes(
+                        sender_wallet=self.sender_wallet,
+                        receiver_wallet=self.receiver_wallet,
+                        user=self.sender,
+                    )
+                finally:
+                    wallet.wallet_type = original_type
+                    wallet.save(update_fields=['wallet_type'])
+
+    def test_same_wallet_is_rejected_without_balance_changes(self):
+        with self.assertRaisesMessage(ValueError, 'same wallet'):
+            process_transaction(
+                sender_wallet=self.sender_wallet,
+                receiver_wallet=self.sender_wallet,
+                amount=Decimal('5.00'),
+                transaction_type='SEND',
+                user=self.sender,
+                receiver_user=self.sender,
+            )
+
+        self.sender_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('100.00'))
+        self.assertEqual(Transaction.objects.count(), 0)

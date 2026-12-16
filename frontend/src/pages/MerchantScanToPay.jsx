@@ -5,8 +5,11 @@ import QrScanner from 'qr-scanner';
 import { verifyQRCode, merchantScanToPay } from '../services/api';
 import Alert from '../components/Alert';
 import PinModal from '../components/PinModal';
+import PendingOperationNotice from '../components/PendingOperationNotice';
+import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
 
 function MerchantScanToPay() {
+  const idempotency = useIdempotencyKey('merchant-scan-to-pay');
   const navigate = useNavigate();
   const videoRef = useRef(null);
   const scannerRef = useRef(null);
@@ -96,8 +99,7 @@ function MerchantScanToPay() {
         setScanning(false);
         setScanError('No valid QR code detected. Try again.');
       }, 8000);
-    } catch (err) {
-      console.error('MerchantScanToPay: Failed to start scanner', err);
+    } catch {
       setScanError('Unable to access camera. Please allow camera permissions.');
       setScanning(false);
     }
@@ -119,6 +121,7 @@ function MerchantScanToPay() {
   };
 
   const handleRetry = () => {
+    if (idempotency.attempted) return;
     setScanError('');
     setSuccess('');
     setError('');
@@ -131,6 +134,14 @@ function MerchantScanToPay() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
+    if (idempotency.canStartNew) {
+      setError('Start a new operation after correcting the rejected payment.');
+      return;
+    }
+    if (idempotency.needsResume || idempotency.blockedOperation) {
+      setError('Resume the pending financial operation before submitting.');
+      return;
+    }
 
     if (!scanResult?.phone) {
       setError('Scan a user QR code first.');
@@ -166,15 +177,18 @@ function MerchantScanToPay() {
         ...pendingPayload,
         transaction_pin,
       };
-      const response = await merchantScanToPay(payload);
+      const idempotencyKey = await idempotency.begin(payload);
+      const response = await merchantScanToPay(payload, idempotencyKey);
       const data = response.data?.data || response.data;
       setSuccess(`Payment successful. Reference: ${data.reference || data.transaction?.reference || 'completed'}`);
+      idempotency.complete(idempotencyKey);
       setScanResult(null);
       setAmount('');
       setCurrency('USD');
       setPendingPayload(null);
       setPinModalOpen(false);
     } catch (err) {
+      idempotency.fail(err);
       setPinError(err.message || 'Unable to complete payment.');
     } finally {
       setPinLoading(false);
@@ -196,6 +210,13 @@ function MerchantScanToPay() {
       {scanError && <Alert type="error">{scanError}</Alert>}
       {error && <Alert type="error">{error}</Alert>}
       {success && <Alert type="success">{success}</Alert>}
+      <PendingOperationNotice
+        needsResume={idempotency.needsResume}
+        canStartNew={idempotency.canStartNew}
+        blockedOperation={idempotency.blockedOperation}
+        onResume={idempotency.resume}
+        onStartNew={idempotency.startNew}
+      />
 
       <div className="scan-card">
         <video ref={videoRef} className="scan-video" muted playsInline />
@@ -229,6 +250,7 @@ function MerchantScanToPay() {
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               placeholder="0.00"
+              disabled={idempotency.attempted && !idempotency.needsResume}
             />
           </label>
         </div>
@@ -236,7 +258,11 @@ function MerchantScanToPay() {
         <div className="form-field">
           <label>
             Currency
-            <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              disabled={idempotency.attempted && !idempotency.needsResume}
+            >
               <option value="USD">USD</option>
               <option value="ZWL">ZWL</option>
             </select>
@@ -244,16 +270,16 @@ function MerchantScanToPay() {
         </div>
 
         <div className="form-actions">
-          <button className="secondary-button" type="button" onClick={handleRetry} disabled={scanning || loading}>
+          <button className="secondary-button" type="button" onClick={handleRetry} disabled={scanning || loading || idempotency.attempted}>
             Retry Scan
           </button>
-          <button className="primary-button" type="button" onClick={handleSubmit} disabled={!scanResult || loading}>
+          <button className="primary-button" type="button" onClick={handleSubmit} disabled={!scanResult || loading || idempotency.needsResume || idempotency.blockedOperation || idempotency.canStartNew || idempotency.attempted}>
             {loading ? 'Preparing payment…' : 'Continue to pay'}
           </button>
         </div>
       </div>
 
-      <button className="secondary-button" type="button" onClick={() => navigate('/merchant-dashboard')}>
+      <button className="secondary-button" type="button" onClick={() => navigate('/merchant-dashboard')} disabled={idempotency.attempted}>
         Back to Merchant Dashboard
       </button>
 
@@ -261,6 +287,7 @@ function MerchantScanToPay() {
         visible={pinModalOpen}
         onSubmit={handleConfirmPin}
         onClose={() => {
+          if (idempotency.attempted) return;
           setPinModalOpen(false);
           setPendingPayload(null);
           setPinError('');

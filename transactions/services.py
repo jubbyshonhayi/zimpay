@@ -1,11 +1,96 @@
+"""Financial services use the lock hierarchy documented in LOCKING.md."""
+
 import uuid
+import hashlib
+import json
 from decimal import Decimal
+from decimal import InvalidOperation
 from django.db import transaction
+from django.db import IntegrityError
+from django.conf import settings
 from django.utils import timezone
 from wallet.models import Wallet
-from wallet.services import ensure_merchant_wallets
-from merchants.models import LinkedAccount
-from .models import Transaction
+from wallet.services import lock_wallets_in_pk_order
+from merchants.models import LinkedAccount, Merchant
+from .models import Transaction, IdempotencyRecord
+
+
+class IdempotencyConflict(ValueError):
+    pass
+
+
+class IdempotencyKeyRequired(ValueError):
+    pass
+
+
+class InvalidIdempotencyKey(ValueError):
+    pass
+
+
+class ExternalProviderUnavailable(RuntimeError):
+    pass
+
+
+def validate_idempotency_key(request):
+    key = request.headers.get('Idempotency-Key', '').strip()
+    if not key:
+        raise IdempotencyKeyRequired("Idempotency-Key header is required")
+    if len(key) > 128:
+        raise InvalidIdempotencyKey("Idempotency-Key must be at most 128 characters")
+    return key
+
+
+def request_hash(operation, payload):
+    canonical = json.dumps(
+        {'operation': operation, 'payload': payload},
+        sort_keys=True,
+        separators=(',', ':'),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def execute_idempotent(*, request, operation, payload, function):
+    """Lock the idempotency record before invoking any wallet operation."""
+    idempotency_key = validate_idempotency_key(request)
+    payload_hash = request_hash(operation, payload)
+    with transaction.atomic():
+        try:
+            record = IdempotencyRecord.objects.select_for_update().get(
+                user=request.user,
+                operation=operation,
+                key=idempotency_key,
+            )
+        except IdempotencyRecord.DoesNotExist:
+            try:
+                with transaction.atomic():
+                    record = IdempotencyRecord.objects.create(
+                        user=request.user,
+                        operation=operation,
+                        key=idempotency_key,
+                        request_hash=payload_hash,
+                    )
+            except IntegrityError:
+                record = IdempotencyRecord.objects.select_for_update().get(
+                    user=request.user,
+                    operation=operation,
+                    key=idempotency_key,
+                )
+
+        if record.request_hash != payload_hash:
+            raise IdempotencyConflict(
+                "This Idempotency-Key was already used with different request data"
+            )
+        if record.transaction_id:
+            return record.transaction
+
+        txn = function()
+        record.transaction = txn
+        record.response_data = {
+            'reference': txn.reference,
+        }
+        record.save(update_fields=['transaction', 'response_data'])
+        return txn
 
 
 def generate_reference():
@@ -27,49 +112,156 @@ def process_transaction(
     receiver_type=None,
     metadata=None
 ):
-    """Process a wallet transaction between two wallets."""
-    amount = Decimal(str(amount))
+    """Lock wallets then merchants in the global order and process atomically."""
+    if not isinstance(sender_wallet, Wallet) or not isinstance(receiver_wallet, Wallet):
+        raise ValueError("Sender and receiver must be wallets")
+    if sender_wallet.pk is None or receiver_wallet.pk is None:
+        raise ValueError("Sender and receiver wallets must exist")
+    if user is None or user.pk is None:
+        raise ValueError("A valid sender user is required")
 
-    if amount <= Decimal('0'):
-        raise ValueError("Amount must be positive")
+    wallet_ids = {sender_wallet.pk, receiver_wallet.pk}
+    locked_wallets = {
+        wallet.pk: wallet
+        for wallet in lock_wallets_in_pk_order(
+            Wallet.objects.filter(pk__in=wallet_ids)
+        )
+    }
+    if len(locked_wallets) != len(wallet_ids):
+        raise ValueError("Sender or receiver wallet no longer exists")
 
-    if sender_wallet.balance < amount:
-        raise ValueError(f"Insufficient balance. Available: {sender_wallet.balance} {sender_wallet.currency}")
+    sender_wallet = locked_wallets[sender_wallet.pk]
+    receiver_wallet = locked_wallets[receiver_wallet.pk]
+    if sender_wallet.pk == receiver_wallet.pk:
+        raise ValueError("Cannot transfer money between the same wallet")
 
-    if sender_wallet.is_frozen:
-        raise ValueError("Your wallet is frozen. Cannot complete transaction.")
+    sender_is_merchant = sender_wallet.wallet_type == 'MERCHANT'
+    receiver_is_merchant = receiver_wallet.wallet_type == 'MERCHANT'
+    if sender_wallet.wallet_type not in {'PERSONAL', 'MERCHANT'}:
+        raise ValueError("Invalid sender wallet type")
+    if receiver_wallet.wallet_type not in {'PERSONAL', 'MERCHANT'}:
+        raise ValueError("Invalid receiver wallet type")
 
-    if receiver_wallet.is_frozen:
-        raise ValueError("Recipient wallet is frozen. Cannot complete transaction.")
+    merchant_ids = {
+        merchant_id
+        for merchant_id in (sender_wallet.merchant_id, receiver_wallet.merchant_id)
+        if merchant_id is not None
+    }
+    # Lock related merchants only after every wallet, in ascending primary-key order.
+    locked_merchants = {
+        merchant.pk: merchant
+        for merchant in Merchant.objects.select_for_update().filter(
+            pk__in=merchant_ids
+        ).order_by('pk')
+    }
+
+    actual_sender_merchant = None
+    if sender_is_merchant:
+        actual_sender_merchant = locked_merchants.get(sender_wallet.merchant_id)
+        if (
+            actual_sender_merchant is None
+            or actual_sender_merchant.user_id != sender_wallet.user_id
+            or actual_sender_merchant.user_id != user.pk
+        ):
+            raise ValueError("Merchant sender wallet does not belong to the authenticated user")
+        if sender_merchant is not None:
+            if (
+                not isinstance(sender_merchant, Merchant)
+                or sender_merchant.pk != actual_sender_merchant.pk
+            ):
+                raise ValueError("Sender merchant context does not match the sender wallet")
+    else:
+        if sender_wallet.user_id != user.pk:
+            raise ValueError("Sender wallet does not belong to the authenticated user")
+        if sender_wallet.merchant_id is not None or sender_merchant is not None:
+            raise ValueError("Personal sender wallet cannot have merchant context")
+        actual_sender_merchant = None
+
+    actual_receiver_merchant = None
+    actual_receiver_user = None
+    if receiver_is_merchant:
+        actual_receiver_merchant = locked_merchants.get(receiver_wallet.merchant_id)
+        if (
+            actual_receiver_merchant is None
+            or actual_receiver_merchant.user_id != receiver_wallet.user_id
+        ):
+            raise ValueError("Merchant receiver wallet has an invalid merchant owner")
+        if receiver_merchant is not None:
+            if (
+                not isinstance(receiver_merchant, Merchant)
+                or receiver_merchant.pk != actual_receiver_merchant.pk
+            ):
+                raise ValueError("Receiver merchant context does not match the receiver wallet")
+        if receiver_user is not None:
+            raise ValueError("Merchant receiver wallet cannot have personal receiver context")
+    else:
+        actual_receiver_user = receiver_wallet.user
+        if receiver_merchant is not None or receiver_wallet.merchant_id is not None:
+            raise ValueError("Personal receiver wallet cannot have merchant context")
+        if receiver_user is not None and getattr(receiver_user, 'pk', None) != actual_receiver_user.pk:
+            raise ValueError("Receiver wallet does not belong to the intended receiver")
+
+    actual_sender_type = 'MERCHANT' if sender_is_merchant else 'USER'
+    actual_receiver_type = 'MERCHANT' if receiver_is_merchant else 'USER'
+    if sender_type is not None and sender_type != actual_sender_type:
+        raise ValueError("Sender type does not match the sender wallet")
+    if receiver_type is not None and receiver_type != actual_receiver_type:
+        raise ValueError("Receiver type does not match the receiver wallet")
+
+    if (
+        transaction_type == 'MERCHANT_PAYMENT'
+        and receiver_is_merchant
+        and not actual_receiver_merchant.is_active
+    ):
+        raise ValueError("This merchant is currently paused and cannot accept payments")
 
     if sender_wallet.currency != receiver_wallet.currency:
         raise ValueError("Wallet currencies must match.")
 
-    print("Transaction started")
-    print("Sender:", sender_wallet.id)
-    print("Receiver:", receiver_wallet.id)
-    print("Type:", transaction_type)
+    try:
+        amount = Decimal(str(amount))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("Amount must be a valid number")
+    if not amount.is_finite() or amount <= Decimal('0'):
+        raise ValueError("Amount must be positive")
 
-    inferred_sender_type = sender_type or (
-        'MERCHANT' if sender_wallet.wallet_type == 'MERCHANT' else 'USER'
-    )
-    inferred_sender_merchant = sender_merchant or (
-        sender_wallet.merchant if sender_wallet.wallet_type == 'MERCHANT' else None
-    )
-    inferred_receiver_type = receiver_type or (
-        'MERCHANT' if receiver_wallet.wallet_type == 'MERCHANT' else 'USER'
-    )
+    is_merchant_withdrawal = transaction_type in {
+        'MERCHANT_TO_PERSONAL',
+        'MERCHANT_TRANSFER_TO_PERSONAL',
+    }
+    if sender_wallet.is_frozen:
+        message = (
+            "Your merchant wallet is frozen. Cannot withdraw."
+            if is_merchant_withdrawal
+            else "Your wallet is frozen. Cannot complete transaction."
+        )
+        raise ValueError(message)
+    if receiver_wallet.is_frozen:
+        message = (
+            "Your personal wallet is frozen. Cannot withdraw."
+            if is_merchant_withdrawal
+            else "Recipient wallet is frozen. Cannot complete transaction."
+        )
+        raise ValueError(message)
+    if sender_wallet.balance < amount:
+        if is_merchant_withdrawal:
+            raise ValueError(
+                f"Insufficient merchant balance. Available: {sender_wallet.balance} {sender_wallet.currency}"
+            )
+        raise ValueError(
+            f"Insufficient balance. Available: {sender_wallet.balance} {sender_wallet.currency}"
+        )
 
     txn = Transaction.objects.create(
         user=user,
         sender_user=user,
-        receiver_user=receiver_user,
+        receiver_user=actual_receiver_user,
         sender_wallet=sender_wallet,
         receiver_wallet=receiver_wallet,
-        receiver_merchant=receiver_merchant,
-        sender_merchant=inferred_sender_merchant,
-        sender_type=inferred_sender_type,
-        receiver_type=inferred_receiver_type,
+        receiver_merchant=actual_receiver_merchant,
+        sender_merchant=actual_sender_merchant,
+        sender_type=actual_sender_type,
+        receiver_type=actual_receiver_type,
         amount=amount,
         currency=sender_wallet.currency,
         transaction_type=transaction_type,
@@ -82,7 +274,7 @@ def process_transaction(
     sender_wallet.save(update_fields=['balance', 'updated_at'])
 
     receiver_wallet.balance += amount
-    if receiver_merchant:
+    if actual_receiver_merchant is not None:
         receiver_wallet.total_received += amount
         receiver_wallet.save(update_fields=['balance', 'total_received', 'updated_at'])
     else:
@@ -100,17 +292,12 @@ def transfer_money(sender, receiver, amount, currency='USD'):
     """
     Transfer money between two user's PERSONAL wallets (SEND).
     """
-    amount = Decimal(str(amount))
-
-    if amount <= Decimal('0'):
-        raise ValueError("Transfer amount must be positive")
-
     if sender == receiver:
         raise ValueError("Cannot send money to yourself")
 
-    # Get sender's PERSONAL wallet with lock
+    # process_transaction owns the ordered wallet locks and balance checks.
     try:
-        sender_wallet = Wallet.objects.select_for_update().get(
+        sender_wallet = Wallet.objects.get(
             user=sender,
             currency=currency,
             wallet_type='PERSONAL'
@@ -118,9 +305,8 @@ def transfer_money(sender, receiver, amount, currency='USD'):
     except Wallet.DoesNotExist:
         raise ValueError(f"Sender does not have a {currency} personal wallet")
 
-    # Get receiver's PERSONAL wallet with lock
     try:
-        receiver_wallet = Wallet.objects.select_for_update().get(
+        receiver_wallet = Wallet.objects.get(
             user=receiver,
             currency=currency,
             wallet_type='PERSONAL'
@@ -128,16 +314,6 @@ def transfer_money(sender, receiver, amount, currency='USD'):
     except Wallet.DoesNotExist:
         raise ValueError(f"Receiver does not have a {currency} personal wallet")
 
-    if sender_wallet.balance < amount:
-        raise ValueError(f"Insufficient balance. Available: {sender_wallet.balance} {currency}")
-
-    if sender_wallet.is_frozen:
-        raise ValueError("Your wallet is frozen. Cannot send money.")
-
-    if receiver_wallet.is_frozen:
-        raise ValueError("Receiver's wallet is frozen. Cannot send money.")
-
-    # Create transaction record
     txn = process_transaction(
         sender_wallet=sender_wallet,
         receiver_wallet=receiver_wallet,
@@ -173,15 +349,27 @@ def deposit_money(user, amount, currency, linked_account_id):
             f"Linked account currency ({linked_account.currency}) "
             f"does not match deposit currency ({currency})"
         )
+    if not linked_account.is_verified:
+        raise ValueError("Linked account must be verified before it can be used")
 
-    try:
-        wallet = Wallet.objects.select_for_update().get(
+    if not (
+        getattr(settings, 'ZIMPAY_ALLOW_DEPOSIT_WITHDRAWAL_SIMULATION', False)
+        and getattr(settings, 'DEBUG', False)
+    ):
+        raise ExternalProviderUnavailable(
+            "External deposit provider is unavailable; no external funds have moved"
+        )
+
+    wallets = lock_wallets_in_pk_order(
+        Wallet.objects.filter(
             user=user,
             currency=currency,
-            wallet_type='PERSONAL'
+            wallet_type='PERSONAL',
         )
-    except Wallet.DoesNotExist:
+    )
+    if not wallets:
         raise ValueError(f"You do not have a {currency} personal wallet")
+    wallet = wallets[0]
 
     if wallet.is_frozen:
         raise ValueError("This wallet is frozen. Cannot deposit funds.")
@@ -198,7 +386,9 @@ def deposit_money(user, amount, currency, linked_account_id):
         metadata={
             'provider': linked_account.provider,
             'account_identifier': linked_account.account_identifier,
-            'linked_account_id': linked_account_id
+            'linked_account_id': linked_account_id,
+            'simulation': True,
+            'external_funds_moved': False,
         }
     )
 
@@ -235,15 +425,26 @@ def withdraw_money(user, amount, currency, linked_account_id):
             f"Linked account currency ({linked_account.currency}) "
             f"does not match withdrawal currency ({currency})"
         )
+    if not linked_account.is_verified:
+        raise ValueError("Linked account must be verified before it can be used")
+    if not (
+        getattr(settings, 'ZIMPAY_ALLOW_DEPOSIT_WITHDRAWAL_SIMULATION', False)
+        and getattr(settings, 'DEBUG', False)
+    ):
+        raise ExternalProviderUnavailable(
+            "External withdrawal provider is unavailable; no external payout has been made"
+        )
 
-    try:
-        wallet = Wallet.objects.select_for_update().get(
+    wallets = lock_wallets_in_pk_order(
+        Wallet.objects.filter(
             user=user,
             currency=currency,
-            wallet_type='PERSONAL'
+            wallet_type='PERSONAL',
         )
-    except Wallet.DoesNotExist:
+    )
+    if not wallets:
         raise ValueError(f"You do not have a {currency} personal wallet")
+    wallet = wallets[0]
 
     if wallet.balance < amount:
         raise ValueError(f"Insufficient balance. Available: {wallet.balance} {currency}")
@@ -263,7 +464,9 @@ def withdraw_money(user, amount, currency, linked_account_id):
         metadata={
             'provider': linked_account.provider,
             'account_identifier': linked_account.account_identifier,
-            'linked_account_id': linked_account_id
+            'linked_account_id': linked_account_id,
+            'simulation': True,
+            'external_funds_moved': False,
         }
     )
 
@@ -282,17 +485,11 @@ def pay_merchant(payer, merchant, amount, currency='USD'):
     """
     Process payment from user's PERSONAL wallet to a merchant's MERCHANT wallet.
     """
-    amount = Decimal(str(amount))
-
-    if amount <= Decimal('0'):
-        raise ValueError("Payment amount must be positive")
-
     if payer == merchant.user:
         raise ValueError("Cannot pay yourself")
 
-    # Get payer's PERSONAL wallet with lock
     try:
-        payer_wallet = Wallet.objects.select_for_update().get(
+        payer_wallet = Wallet.objects.get(
             user=payer,
             currency=currency,
             wallet_type='PERSONAL'
@@ -300,27 +497,15 @@ def pay_merchant(payer, merchant, amount, currency='USD'):
     except Wallet.DoesNotExist:
         raise ValueError(f"You do not have a {currency} personal wallet")
 
-    # Ensure the merchant has both merchant wallets available.
-    ensure_merchant_wallets(merchant)
-
-    # Get merchant's MERCHANT wallet with lock
+    # process_transaction owns the ordered wallet locks and balance checks.
     try:
-        merchant_wallet = Wallet.objects.select_for_update().get(
+        merchant_wallet = Wallet.objects.get(
             user=merchant.user,
             currency=currency,
             wallet_type='MERCHANT'
         )
     except Wallet.DoesNotExist:
         raise ValueError(f"Merchant does not have a {currency} merchant wallet")
-
-    if payer_wallet.balance < amount:
-        raise ValueError(f"Insufficient balance. Available: {payer_wallet.balance} {currency}")
-
-    if payer_wallet.is_frozen:
-        raise ValueError("Your wallet is frozen. Cannot make payment.")
-
-    if merchant_wallet.is_frozen:
-        raise ValueError("Merchant wallet is frozen. Cannot make payment.")
 
     txn = process_transaction(
         sender_wallet=payer_wallet,
@@ -339,19 +524,13 @@ def merchant_withdraw(merchant_user, amount, currency='USD'):
     """
     Merchant withdraws money from their MERCHANT wallet to their PERSONAL wallet.
     """
-    amount = Decimal(str(amount))
-
-    if amount <= Decimal('0'):
-        raise ValueError("Withdrawal amount must be positive")
-
     try:
         merchant = merchant_user.merchant
-    except:
+    except Merchant.DoesNotExist:
         raise ValueError("You are not a merchant")
 
-    # Get merchant's MERCHANT wallet with lock
     try:
-        merchant_wallet = Wallet.objects.select_for_update().get(
+        merchant_wallet = Wallet.objects.get(
             user=merchant_user,
             currency=currency,
             wallet_type='MERCHANT'
@@ -359,9 +538,8 @@ def merchant_withdraw(merchant_user, amount, currency='USD'):
     except Wallet.DoesNotExist:
         raise ValueError(f"You do not have a {currency} merchant wallet")
 
-    # Get merchant's PERSONAL wallet with lock
     try:
-        personal_wallet = Wallet.objects.select_for_update().get(
+        personal_wallet = Wallet.objects.get(
             user=merchant_user,
             currency=currency,
             wallet_type='PERSONAL'
@@ -369,42 +547,15 @@ def merchant_withdraw(merchant_user, amount, currency='USD'):
     except Wallet.DoesNotExist:
         raise ValueError(f"You do not have a {currency} personal wallet")
 
-    if merchant_wallet.balance < amount:
-        raise ValueError(f"Insufficient merchant balance. Available: {merchant_wallet.balance} {currency}")
-
-    if merchant_wallet.is_frozen:
-        raise ValueError("Your merchant wallet is frozen. Cannot withdraw.")
-
-    if personal_wallet.is_frozen:
-        raise ValueError("Your personal wallet is frozen. Cannot withdraw.")
-
-    txn = Transaction.objects.create(
-        user=merchant_user,
-        sender_user=merchant_user,
-        receiver_user=merchant_user,
+    return process_transaction(
         sender_wallet=merchant_wallet,
         receiver_wallet=personal_wallet,
-        sender_merchant=merchant,
-        sender_type='MERCHANT',
-        receiver_type='USER',
         amount=amount,
-        currency=currency,
         transaction_type='MERCHANT_TRANSFER_TO_PERSONAL',
-        status='PENDING',
-        reference=generate_reference(),
+        user=merchant_user,
+        receiver_user=merchant_user,
+        sender_merchant=merchant,
     )
-
-    merchant_wallet.balance -= amount
-    merchant_wallet.save(update_fields=['balance', 'updated_at'])
-
-    personal_wallet.balance += amount
-    personal_wallet.save(update_fields=['balance', 'updated_at'])
-
-    txn.status = 'SUCCESS'
-    txn.description = txn.get_display_description()
-    txn.save(update_fields=['status', 'description', 'updated_at'])
-
-    return txn
 
 
 @transaction.atomic
@@ -436,18 +587,26 @@ def merchant_deposit(merchant_user, amount, currency='USD', linked_account_id=No
             f"Linked account currency ({linked_account.currency}) "
             f"does not match deposit currency ({currency})"
         )
+    if not linked_account.is_verified:
+        raise ValueError("Linked account must be verified before it can be used")
+    if not (
+        getattr(settings, 'ZIMPAY_ALLOW_DEPOSIT_WITHDRAWAL_SIMULATION', False)
+        and getattr(settings, 'DEBUG', False)
+    ):
+        raise ExternalProviderUnavailable(
+            "External deposit provider is unavailable; no external funds have moved"
+        )
 
-    # Ensure merchant wallets exist
-    ensure_merchant_wallets(merchant)
-
-    try:
-        merchant_wallet = Wallet.objects.select_for_update().get(
+    merchant_wallets = lock_wallets_in_pk_order(
+        Wallet.objects.filter(
             user=merchant_user,
             currency=currency,
-            wallet_type='MERCHANT'
+            wallet_type='MERCHANT',
         )
-    except Wallet.DoesNotExist:
+    )
+    if not merchant_wallets:
         raise ValueError(f"You do not have a {currency} merchant wallet")
+    merchant_wallet = merchant_wallets[0]
 
     if merchant_wallet.is_frozen:
         raise ValueError("Your merchant wallet is frozen. Cannot deposit.")
@@ -468,6 +627,8 @@ def merchant_deposit(merchant_user, amount, currency='USD', linked_account_id=No
             'provider': linked_account.provider,
             'account_identifier': linked_account.account_identifier,
             'linked_account_id': linked_account_id,
+            'simulation': True,
+            'external_funds_moved': False,
         }
     )
 
@@ -510,17 +671,26 @@ def merchant_withdraw_to_linked_account(merchant_user, amount, currency='USD', l
             f"Linked account currency ({linked_account.currency}) "
             f"does not match withdrawal currency ({currency})"
         )
+    if not linked_account.is_verified:
+        raise ValueError("Linked account must be verified before it can be used")
+    if not (
+        getattr(settings, 'ZIMPAY_ALLOW_DEPOSIT_WITHDRAWAL_SIMULATION', False)
+        and getattr(settings, 'DEBUG', False)
+    ):
+        raise ExternalProviderUnavailable(
+            "External withdrawal provider is unavailable; no external payout has been made"
+        )
 
-    ensure_merchant_wallets(merchant)
-
-    try:
-        merchant_wallet = Wallet.objects.select_for_update().get(
+    merchant_wallets = lock_wallets_in_pk_order(
+        Wallet.objects.filter(
             user=merchant_user,
             currency=currency,
-            wallet_type='MERCHANT'
+            wallet_type='MERCHANT',
         )
-    except Wallet.DoesNotExist:
+    )
+    if not merchant_wallets:
         raise ValueError(f"You do not have a {currency} merchant wallet")
+    merchant_wallet = merchant_wallets[0]
 
     if merchant_wallet.balance < amount:
         raise ValueError(f"Insufficient merchant balance. Available: {merchant_wallet.balance} {currency}")
@@ -543,6 +713,8 @@ def merchant_withdraw_to_linked_account(merchant_user, amount, currency='USD', l
             'provider': linked_account.provider,
             'account_identifier': linked_account.account_identifier,
             'linked_account_id': linked_account_id,
+            'simulation': True,
+            'external_funds_moved': False,
         }
     )
 
@@ -559,20 +731,14 @@ def merchant_withdraw_to_linked_account(merchant_user, amount, currency='USD', l
 @transaction.atomic
 def merchant_scan_to_pay(merchant_user, receiver_user, amount, currency='USD'):
     """Merchant pays a user (scan-to-pay)."""
-    amount = Decimal(str(amount))
-
-    if amount <= Decimal('0'):
-        raise ValueError("Amount must be positive")
 
     try:
         merchant = merchant_user.merchant
-    except Exception:
+    except Merchant.DoesNotExist:
         raise ValueError("You are not a merchant")
 
-    ensure_merchant_wallets(merchant)
-
     try:
-        merchant_wallet = Wallet.objects.select_for_update().get(
+        merchant_wallet = Wallet.objects.get(
             user=merchant_user,
             currency=currency,
             wallet_type='MERCHANT'
@@ -581,7 +747,7 @@ def merchant_scan_to_pay(merchant_user, receiver_user, amount, currency='USD'):
         raise ValueError(f"You do not have a {currency} merchant wallet")
 
     try:
-        receiver_wallet = Wallet.objects.select_for_update().get(
+        receiver_wallet = Wallet.objects.get(
             user=receiver_user,
             currency=currency,
             wallet_type='PERSONAL'
@@ -589,16 +755,6 @@ def merchant_scan_to_pay(merchant_user, receiver_user, amount, currency='USD'):
     except Wallet.DoesNotExist:
         raise ValueError(f"Receiver does not have a {currency} personal wallet")
 
-    if merchant_wallet.balance < amount:
-        raise ValueError(f"Insufficient merchant balance. Available: {merchant_wallet.balance} {currency}")
-
-    if merchant_wallet.is_frozen:
-        raise ValueError("Your merchant wallet is frozen. Cannot make payment.")
-
-    if receiver_wallet.is_frozen:
-        raise ValueError("Receiver's wallet is frozen. Cannot receive payment.")
-
-    # Perform transfer
     tenant_txn = process_transaction(
         sender_wallet=merchant_wallet,
         receiver_wallet=receiver_wallet,
@@ -606,9 +762,6 @@ def merchant_scan_to_pay(merchant_user, receiver_user, amount, currency='USD'):
         transaction_type='MERCHANT_PAYMENT',
         user=merchant_user,
         receiver_user=receiver_user,
-        sender_merchant=merchant,
-        sender_type='MERCHANT',
-        receiver_type='USER',
     )
 
     return tenant_txn
