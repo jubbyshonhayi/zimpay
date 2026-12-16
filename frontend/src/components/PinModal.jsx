@@ -15,8 +15,8 @@ function PinModal({ visible, onSubmit, onClose, error, loading }) {
 
   return (
     <div className="pin-modal-backdrop">
-      <div className="pin-modal-card">
-        <h2>Enter your PIN</h2>
+      <div className="pin-modal-card" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
+        <h2 id="pin-modal-title">Enter your PIN</h2>
         <p className="small-text">This PIN is required to confirm the transaction.</p>
 
         <label className="form-field">

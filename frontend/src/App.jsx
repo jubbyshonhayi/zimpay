@@ -1,6 +1,6 @@
 //App.jsx
 import { Suspense, lazy } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import ProtectedRoute from './components/ProtectedRoute';
 
@@ -25,10 +25,21 @@ const PayMerchant = lazy(() => import('./pages/PayMerchant'));
 const Settings = lazy(() => import('./pages/Settings'));
 
 function App() {
+  const { pathname } = useLocation();
+  const contentWidth = pathname === '/login' || pathname === '/register'
+    ? 'auth'
+    : pathname === '/transactions'
+      ? 'history'
+      : pathname === '/settings' || pathname === '/merchant/settings' || pathname === '/linked-accounts'
+        ? 'settings'
+        : pathname === '/dashboard' || pathname === '/merchant-dashboard'
+          ? 'dashboard'
+          : 'form';
+
   return (
     <div className="app-shell">
       <Navbar />
-      <main className="content-area">
+      <main className={`content-area content-area--${contentWidth}`}>
         <Suspense fallback={<div className="loader">Loading page…</div>}>
           <Routes>
             <Route path="/login" element={<Login />} />

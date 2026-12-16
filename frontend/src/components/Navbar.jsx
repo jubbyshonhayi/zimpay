@@ -1,29 +1,53 @@
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 function Navbar() {
   const { user, logout } = useAuth();
+  const { pathname } = useLocation();
+  const isMerchantContext = pathname === '/merchant-dashboard' || pathname.startsWith('/merchant/');
 
   return (
     <header className="topbar">
-      <div className="brand">Zim Pay</div>
+      <Link className="brand" to={user ? '/dashboard' : '/login'} aria-label="Zim Pay home">
+        Zim Pay
+      </Link>
 
-      <nav className="nav-links">
+      <nav className="nav-links" aria-label="Main navigation">
         {user ? (
           <>
-            <NavLink to="/dashboard" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
-              Dashboard
-            </NavLink>
-            <NavLink to="/transactions" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
-              Transactions
-            </NavLink>
+            {isMerchantContext ? (
+              <>
+                <NavLink to="/merchant-dashboard" end className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+                  Business
+                </NavLink>
+                <NavLink to="/merchant/settings" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+                  Business settings
+                </NavLink>
+                <NavLink to="/dashboard" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+                  Personal
+                </NavLink>
+              </>
+            ) : (
+              <>
+                <NavLink to="/dashboard" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+                  Dashboard
+                </NavLink>
+                <NavLink to="/transactions" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+                  Transactions
+                </NavLink>
+                <NavLink to="/settings" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+                  Settings
+                </NavLink>
+                {user.is_merchant && <NavLink to="/merchant-dashboard" className="nav-link">Business</NavLink>}
+              </>
+            )}
           </>
         ) : (
           <>
-            <NavLink to="/login" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+            <NavLink to="/login" end className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
               Login
             </NavLink>
-            <NavLink to="/register" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+            <NavLink to="/register" end className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
               Register
             </NavLink>
           </>
