@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import Alert from '../components/Alert';
 
 function BecomeMerchant() {
-  const { user } = useAuth();
+  const { updateUser } = useAuth();
   const navigate = useNavigate();
   const [formData, setFormData] = useState({
     business_name: '',
@@ -29,6 +29,7 @@ function BecomeMerchant() {
 
     try {
       await createMerchant(formData);
+      updateUser({ is_merchant: true });
       navigate('/merchant-dashboard');
     } catch (err) {
       setError(err.message || 'Failed to create merchant profile');

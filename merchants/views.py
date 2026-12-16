@@ -713,7 +713,7 @@ class MerchantQRView(APIView):
 
 
 class MerchantSettingsView(APIView):
-    """Get merchant settings including QR code image for the authenticated merchant."""
+    """Get or update merchant settings for the authenticated merchant."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
@@ -722,24 +722,47 @@ class MerchantSettingsView(APIView):
         except Merchant.DoesNotExist:
             return not_found_response("Merchant profile")
 
-        # Generate QR data
         qr_data = {
             "type": "merchant",
-            "merchant_id": merchant.merchant_id
+            "merchant_id": merchant.merchant_id,
         }
-
-        # Import here to avoid circular imports
         from core.utils import generate_qr_code
         import json
 
         qr_image = generate_qr_code(json.dumps(qr_data))
+        settings_data = MerchantSerializer(merchant).data
+        settings_data["qr_code"] = qr_image
+        return success_response(
+            settings_data,
+            message="Merchant settings retrieved",
+        )
 
-        print("MERCHANT QR GENERATED FOR:", merchant.merchant_id)  # Debug log
+    def patch(self, request):
+        try:
+            merchant = Merchant.objects.get(user=request.user)
+        except Merchant.DoesNotExist:
+            return not_found_response("Merchant profile")
 
-        return Response(
-            {
-                "merchant_id": merchant.merchant_id,
-                "business_name": merchant.business_name,
-                "qr_code": qr_image
-            }
+        serializer = MerchantUpdateSerializer(
+            merchant,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+        if not serializer.is_valid():
+            return validation_error_response(serializer.errors)
+
+        merchant = serializer.save()
+        qr_data = {
+            "type": "merchant",
+            "merchant_id": merchant.merchant_id,
+        }
+        from core.utils import generate_qr_code
+        import json
+
+        settings_data = MerchantSerializer(merchant).data
+        settings_data["qr_code"] = generate_qr_code(json.dumps(qr_data))
+        return success_response(
+            settings_data,
+            message="Merchant settings updated successfully",
         )

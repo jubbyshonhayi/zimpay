@@ -37,7 +37,7 @@ function Login() {
     <section className="page-card auth-card">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Welcome back</p>
+          <p className="eyebrow">Welcome</p>
           <h1>Login to Zim Pay</h1>
         </div>
       </div>

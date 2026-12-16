@@ -221,6 +221,10 @@ export function getMerchantSettings() {
   return api.get('/api/merchant/settings/');
 }
 
+export function updateMerchant(payload) {
+  return api.patch('/api/merchant/settings/', payload);
+}
+
 export function merchantScanToPay(payload) {
   return api.post('/api/merchant/scan-to-pay/', payload);
 }

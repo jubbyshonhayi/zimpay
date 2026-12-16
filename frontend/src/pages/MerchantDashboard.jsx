@@ -1,7 +1,7 @@
 //MerchantDashboard,jsx
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getMerchantSummary, getMerchantTransactions, getMyMerchant } from '../services/api';
+import { getMerchantSummary, getMerchantTransactions, getMyMerchant, updateMerchant } from '../services/api';
 import Alert from '../components/Alert';
 import { describeTransaction, formatMoney } from '../utils/transactions';
 
@@ -13,6 +13,7 @@ function MerchantDashboard() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [shareSuccess, setShareSuccess] = useState('');
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -80,7 +81,6 @@ function MerchantDashboard() {
       } else {
         await navigator.clipboard.writeText(shareText);
         setShareSuccess('Merchant info copied to clipboard.');
-        setTimeout(() => setShareSuccess(''), 3000);
       }
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -93,6 +93,22 @@ function MerchantDashboard() {
   const goToTransferToPersonal = () => navigate('/merchant/transfer-to-personal');
   const goToMerchantDeposit = () => navigate('/merchant/deposit');
   const goToMerchantWithdraw = () => navigate('/merchant/withdraw');
+
+  const handleStatusToggle = async () => {
+    if (!merchant) return;
+    setUpdatingStatus(true);
+    setError('');
+    try {
+      const response = await updateMerchant({ is_active: !merchant.is_active });
+      const updated = response.data?.data || response.data;
+      setMerchant(updated);
+      setShareSuccess(updated.is_active ? 'Payments activated.' : 'Payments paused.');
+    } catch (err) {
+      setError(err.message || 'Unable to update business status.');
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
 
   if (loading && !merchant) {
     return (
@@ -126,8 +142,8 @@ function MerchantDashboard() {
         </button>
       </div>
 
-      {error && <Alert type="error">{error}</Alert>}
-      {shareSuccess && <Alert type="success">{shareSuccess}</Alert>}
+      {error && <Alert type="error" onDismiss={() => setError('')}>{error}</Alert>}
+      {shareSuccess && <Alert type="success" onDismiss={() => setShareSuccess('')}>{shareSuccess}</Alert>}
 
       <div className="summary-grid">
         <div className="summary-card">
@@ -179,6 +195,34 @@ function MerchantDashboard() {
               <span className="metric-value">ZWL {zwlMerchantWallet ? Number(zwlMerchantWallet.balance).toFixed(2) : '0.00'}</span>
             </div>
           </div>
+
+          <div className="merchant-card">
+            <h3>Business Status</h3>
+            <p className={merchant.is_active ? 'wallet-status' : 'wallet-status frozen'}>
+              {merchant.is_active ? 'Accepting Payments' : 'Payments Paused'}
+            </p>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={handleStatusToggle}
+              disabled={updatingStatus}
+            >
+              {updatingStatus
+                ? 'Updating...'
+                : merchant.is_active
+                  ? 'Pause Payments'
+                  : 'Activate Business'}
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-actions">
+          <button className="secondary-button" type="button" onClick={() => navigate('/settings')}>
+            Personal Settings
+          </button>
+          <button className="link-button" type="button" onClick={() => navigate('/dashboard')}>
+            ← Personal Dashboard
+          </button>
         </div>
 
         <div className="merchant-card full-width">

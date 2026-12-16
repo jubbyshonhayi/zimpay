@@ -135,3 +135,53 @@ class MerchantMoneyMovementTests(TestCase):
 
         self.merchant_wallet.refresh_from_db()
         self.assertEqual(self.merchant_wallet.balance, Decimal('97.00'))
+
+
+class MerchantSettingsTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            phone_number='+263778000011',
+            password='TestPass123!',
+            full_name='Settings Owner',
+        )
+        token, _ = Token.objects.get_or_create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token.key}')
+
+    def test_merchant_registration_initializes_settings_and_status(self):
+        create_response = self.client.post(
+            '/api/merchants/create/',
+            {'business_name': 'Fresh Business', 'category': 'RETAIL'},
+            format='json',
+        )
+        self.assertEqual(create_response.status_code, 201, create_response.json())
+
+        merchant = Merchant.objects.get(user=self.user)
+        self.assertTrue(merchant.is_active)
+
+        settings_response = self.client.get('/api/merchant/settings/')
+        self.assertEqual(settings_response.status_code, 200, settings_response.json())
+        data = settings_response.json()['data']
+        self.assertEqual(data['merchant_id'], merchant.merchant_id)
+        self.assertEqual(data['business_name'], 'Fresh Business')
+        self.assertTrue(data['is_active'])
+        self.assertTrue(data['qr_code'].startswith('data:image/png;base64,'))
+
+    def test_merchant_settings_can_be_saved_and_payments_paused(self):
+        merchant = Merchant.objects.create(
+            user=self.user,
+            business_name='Before Name',
+            category='OTHER',
+        )
+
+        response = self.client.patch(
+            '/api/merchant/settings/',
+            {'business_name': 'After Name', 'is_active': False},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.json())
+        self.assertFalse(response.json()['data']['is_active'])
+
+        merchant.refresh_from_db()
+        self.assertEqual(merchant.business_name, 'After Name')
+        self.assertFalse(merchant.is_active)

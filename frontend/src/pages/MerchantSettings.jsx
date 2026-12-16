@@ -1,7 +1,7 @@
 //MerchantSettings.jsx
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getMerchantSettings } from '../services/api';
+import { getMerchantSettings, updateMerchant } from '../services/api';
 import Alert from '../components/Alert';
 
 function MerchantSettings() {
@@ -10,6 +10,8 @@ function MerchantSettings() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [shareSuccess, setShareSuccess] = useState('');
+  const [businessName, setBusinessName] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     loadSettings();
@@ -21,7 +23,9 @@ function MerchantSettings() {
 
     try {
       const response = await getMerchantSettings();
-      setMerchant(response.data?.data || response.data);
+      const settings = response.data?.data || response.data;
+      setMerchant(settings);
+      setBusinessName(settings?.business_name || '');
     } catch (err) {
       if (err.status === 404) {
         navigate('/become-merchant');
@@ -54,12 +58,49 @@ function MerchantSettings() {
       } else {
         await navigator.clipboard.writeText(shareText);
         setShareSuccess('Merchant info copied to clipboard.');
-        setTimeout(() => setShareSuccess(''), 3000);
       }
     } catch (err) {
       if (err.name !== 'AbortError') {
         setError('Unable to share merchant QR.');
       }
+    }
+  };
+
+  const handleSave = async () => {
+    const name = businessName.trim();
+    if (!name) {
+      setError('Business name cannot be empty');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    try {
+      const response = await updateMerchant({ business_name: name });
+      const settings = response.data?.data || response.data;
+      setMerchant(settings);
+      setBusinessName(settings?.business_name || name);
+      setShareSuccess('Merchant settings saved.');
+    } catch (err) {
+      setError(err.message || 'Unable to save merchant settings.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStatusToggle = async () => {
+    if (!merchant) return;
+    setSaving(true);
+    setError('');
+    try {
+      const response = await updateMerchant({ is_active: !merchant.is_active });
+      const settings = response.data?.data || response.data;
+      setMerchant(settings);
+      setShareSuccess(settings.is_active ? 'Payments activated.' : 'Payments paused.');
+    } catch (err) {
+      setError(err.message || 'Unable to update business status.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -81,8 +122,31 @@ function MerchantSettings() {
         </div>
       </div>
 
-      {error && <Alert type="error">{error}</Alert>}
-      {shareSuccess && <Alert type="success">{shareSuccess}</Alert>}
+      {error && <Alert type="error" onDismiss={() => setError('')}>{error}</Alert>}
+      {shareSuccess && <Alert type="success" onDismiss={() => setShareSuccess('')}>{shareSuccess}</Alert>}
+
+      {merchant && (
+        <div className="merchant-card">
+          <h3>Business profile</h3>
+          <div className="form-group">
+            <label className="form-label" htmlFor="merchant-business-name">Business name</label>
+            <input
+              id="merchant-business-name"
+              className="form-input"
+              value={businessName}
+              onChange={(event) => setBusinessName(event.target.value)}
+            />
+          </div>
+          <div className="settings-actions">
+            <button className="primary-button" type="button" onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving...' : 'Save'}
+            </button>
+            <button className="secondary-button" type="button" onClick={handleStatusToggle} disabled={saving}>
+              {merchant.is_active ? 'Pause Payments' : 'Activate Business'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {merchant?.qr_code && (
         <div className="merchant-card">
