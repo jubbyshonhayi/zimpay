@@ -13,7 +13,7 @@ import PinModal from '../components/PinModal';
 import PendingOperationNotice from '../components/PendingOperationNotice';
 import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
 
-const ACTION_COPY = {
+const ACTION_DEFINITIONS = {
   deposit: {
     eyebrow: 'Merchant Deposit',
     title: 'Deposit to merchant wallet',
@@ -21,6 +21,10 @@ const ACTION_COPY = {
     button: 'Deposit',
     success: 'Deposit settled.',
     info: 'External provider settlement is not integrated. Development simulations adjust only the ZimPay ledger.',
+    needsLinkedAccount: true,
+    needsPin: false,
+    operation: 'merchant-deposit',
+    submit: merchantDeposit,
   },
   withdraw: {
     eyebrow: 'Merchant Withdraw',
@@ -29,6 +33,10 @@ const ACTION_COPY = {
     button: 'Withdraw',
     success: 'Withdrawal settled.',
     info: 'External provider settlement is not integrated. Development simulations adjust only the ZimPay ledger.',
+    needsLinkedAccount: true,
+    needsPin: true,
+    operation: 'merchant-withdrawal',
+    submit: merchantWithdraw,
   },
   'transfer-to-personal': {
     eyebrow: 'Merchant Transfer',
@@ -36,20 +44,51 @@ const ACTION_COPY = {
     button: 'Transfer to Personal',
     success: 'Transfer successful.',
     info: 'Move funds from your merchant wallet into your personal wallet.',
+    needsLinkedAccount: false,
+    needsPin: true,
+    operation: 'merchant-transfer-to-personal',
+    submit: merchantTransferToPersonal,
   },
 };
 
+export function getMerchantActionDefinition(action) {
+  return Object.prototype.hasOwnProperty.call(ACTION_DEFINITIONS, action)
+    ? ACTION_DEFINITIONS[action]
+    : null;
+}
+
+function UnsupportedMerchantAction() {
+  return (
+    <section className="page-card">
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">Business</p>
+          <h1>Unsupported merchant action</h1>
+          <p className="page-description">This business action is not available.</p>
+        </div>
+      </div>
+      <Link className="primary-button" to="/merchant-dashboard">
+        Return to Merchant Dashboard
+      </Link>
+    </section>
+  );
+}
+
 function MerchantMoneyAction() {
+  const { action } = useParams();
+  const actionDefinition = getMerchantActionDefinition(action);
+
+  if (!actionDefinition) {
+    return <UnsupportedMerchantAction />;
+  }
+
+  return <SupportedMerchantMoneyAction action={action} actionDefinition={actionDefinition} />;
+}
+
+function SupportedMerchantMoneyAction({ action, actionDefinition }) {
   const navigate = useNavigate();
-  const { action = 'deposit' } = useParams();
-  const copy = ACTION_COPY[action] || ACTION_COPY.deposit;
-  const needsLinkedAccount = action === 'deposit' || action === 'withdraw';
-  const needsPin = action === 'withdraw' || action === 'transfer-to-personal';
-  const operation = {
-    deposit: 'merchant-deposit',
-    withdraw: 'merchant-withdrawal',
-    'transfer-to-personal': 'merchant-transfer-to-personal',
-  }[action] || 'merchant-money-action';
+  const copy = actionDefinition;
+  const { needsLinkedAccount, needsPin, operation } = actionDefinition;
   const idempotency = useIdempotencyKey(operation);
 
   const [merchant, setMerchant] = useState(null);
@@ -138,13 +177,7 @@ function MerchantMoneyAction() {
   };
 
   const submitPayload = async (payload, idempotencyKey) => {
-    if (action === 'deposit') {
-      return merchantDeposit(payload, idempotencyKey);
-    }
-    if (action === 'withdraw') {
-      return merchantWithdraw(payload, idempotencyKey);
-    }
-    return merchantTransferToPersonal(payload, idempotencyKey);
+    return actionDefinition.submit(payload, idempotencyKey);
   };
 
   const finishSuccess = async (response, idempotencyKey) => {

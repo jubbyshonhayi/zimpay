@@ -24,6 +24,7 @@ const MerchantMoneyAction = lazy(() => import('./pages/MerchantMoneyAction'));
 const MerchantSettings = lazy(() => import('./pages/MerchantSettings'));
 const PayMerchant = lazy(() => import('./pages/PayMerchant'));
 const Settings = lazy(() => import('./pages/Settings'));
+const NotFound = lazy(() => import('./pages/NotFound'));
 
 function App() {
   const { pathname } = useLocation();
@@ -64,7 +65,7 @@ function App() {
             <Route path="/change-pin" element={<ProtectedRoute><ChangePin /></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            <Route path="*" element={<ProtectedRoute><NotFound /></ProtectedRoute>} />
           </Routes>
         </Suspense>
       </main>
