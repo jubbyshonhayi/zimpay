@@ -5,10 +5,10 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
-  --color-brand-50: #f0f2ff;
-  --color-brand-100: #e2e6ff;
-  --color-brand-600: #4338ca;
-  --color-brand-700: #3730a3;
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-600: #1d5da8;
+  --color-brand-700: #174a87;
   --color-bg: #f5f6f8;
   --color-surface: #ffffff;
   --color-surface-muted: #f8f9fb;
@@ -93,7 +93,7 @@ a {
 }
 
 :focus-visible {
-  outline: 3px solid rgb(67 56 202 / 28%);
+  outline: 3px solid rgb(29 93 168 / 28%);
   outline-offset: 2px;
 }
 
@@ -388,7 +388,7 @@ textarea:focus,
 .form-input:focus,
 .form-select:focus {
   border-color: var(--color-brand-600);
-  outline: 3px solid rgb(67 56 202 / 13%);
+  outline: 3px solid rgb(29 93 168 / 13%);
   outline-offset: 0;
 }
 
@@ -520,6 +520,16 @@ textarea:focus,
   overflow-wrap: anywhere;
 }
 
+.dashboard-page {
+  gap: var(--space-8);
+}
+
+.dashboard-header {
+  align-items: center;
+  padding-bottom: var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
 .dashboard-account-detail {
   margin: var(--space-2) 0 0;
   color: var(--color-text-muted);
@@ -557,10 +567,38 @@ textarea:focus,
 
 .dashboard-wallet-grid .wallet-card {
   min-width: 0;
+  min-height: 144px;
+  padding: var(--space-6);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
 }
 
 .dashboard-wallet-grid .wallet-balance {
   margin: 0;
+}
+
+.dashboard-wallet-grid .wallet-header {
+  justify-content: flex-start;
+  margin-bottom: var(--space-5);
+}
+
+.dashboard-wallet-grid .wallet-currency {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-brand-50);
+  font-size: 0.8rem;
+  letter-spacing: 0.025em;
+}
+
+.dashboard-wallet-grid .wallet-label {
+  font-size: 0.9rem;
+}
+
+.dashboard-wallet-grid .wallet-balance {
+  font-size: clamp(1.75rem, 3vw, 2.25rem);
 }
 
 .dashboard-primary-actions {
@@ -678,7 +716,7 @@ textarea:focus,
   align-items: center;
   gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -709,7 +747,7 @@ textarea:focus,
 }
 
 .dashboard-footer {
-  padding-top: var(--space-4);
+  padding-top: var(--space-5);
   border-top: 1px solid var(--color-border);
 }
 
@@ -1031,6 +1069,11 @@ button.settings-item:hover {
   gap: var(--space-8);
 }
 
+.merchant-dashboard > .merchant-section {
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-border);
+}
+
 .merchant-dashboard-header,
 .merchant-header-actions,
 .merchant-panel-heading,
@@ -1059,7 +1102,7 @@ button.settings-item:hover {
   padding: var(--space-5);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-surface-muted);
+  background: var(--color-surface);
 }
 
 .merchant-metric-currencies {
@@ -1085,6 +1128,10 @@ button.settings-item:hover {
   overflow-wrap: anywhere;
 }
 
+.merchant-metric-currencies .metric-value {
+  font-size: 1.08rem;
+}
+
 .merchant-metric-caption {
   margin: var(--space-3) 0 0;
   color: var(--color-text-muted);
@@ -1105,7 +1152,7 @@ button.settings-item:hover {
 
 .merchant-overview-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
   grid-template-areas:
     "wallets qr"
     "status qr";
@@ -1203,7 +1250,7 @@ button.settings-item:hover {
   height: 184px;
   padding: var(--space-3);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
 }
 
@@ -1256,7 +1303,7 @@ button.settings-item:hover {
 }
 
 .merchant-action:hover {
-  border-color: var(--color-brand-600);
+  border-color: var(--color-brand-100);
   background: var(--color-brand-50);
 }
 
@@ -1281,7 +1328,7 @@ button.settings-item:hover {
 }
 
 .merchant-action-primary {
-  border-color: var(--color-brand-600);
+  border-color: var(--color-brand-100);
   background: var(--color-brand-50);
 }
 
@@ -1310,6 +1357,12 @@ button.settings-item:hover {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+  min-width: 0;
+}
+
+.merchant-transaction-details > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .merchant-transaction-type,
@@ -1620,6 +1673,14 @@ button.settings-item:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .merchant-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .merchant-payment-count {
+    grid-column: 1 / -1;
+  }
+
   .dashboard-action:last-child {
     grid-column: 1 / -1;
   }
@@ -1689,7 +1750,7 @@ button.settings-item:hover {
   }
 
   .dashboard-primary-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .dashboard-action:last-child {
@@ -1711,6 +1772,19 @@ button.settings-item:hover {
 
   .dashboard-action {
     padding: var(--space-3);
+  }
+
+  .dashboard-header {
+    align-items: flex-start;
+  }
+
+  .dashboard-wallet-grid .wallet-card {
+    min-height: 128px;
+    padding: var(--space-4);
+  }
+
+  .dashboard-wallet-grid .wallet-header {
+    margin-bottom: var(--space-4);
   }
 
   .dashboard-transaction {
@@ -1745,16 +1819,11 @@ button.settings-item:hover {
   }
 
   .merchant-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .merchant-metric-card {
-    padding: var(--space-3);
-  }
-
-  .merchant-payment-count {
-    grid-column: 1 / -1;
+    padding: var(--space-4);
   }
 
   .merchant-qr-content {
@@ -1797,6 +1866,12 @@ button.settings-item:hover {
     gap: var(--space-2);
   }
 
+  .merchant-transaction-amount {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+
   .qr-section {
     flex-direction: column;
     align-items: flex-start;
@@ -1826,7 +1901,8 @@ button.settings-item:hover {
 
   .currency-buttons,
   .strength-requirements,
-  .dashboard-primary-actions {
+  .dashboard-primary-actions,
+  .merchant-action-grid {
     grid-template-columns: 1fr;
   }
 
