@@ -27,6 +27,14 @@ class InvalidIdempotencyKey(ValueError):
     pass
 
 
+class IdempotencyOperationCancelled(ValueError):
+    pass
+
+
+class IdempotencyOperationUnresolved(IdempotencyConflict):
+    pass
+
+
 class ExternalProviderUnavailable(RuntimeError):
     pass
 
@@ -50,39 +58,56 @@ def request_hash(operation, payload):
     return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 
 
+def lock_or_create_idempotency_record(*, user, operation, key, payload_hash, cancelled_at=None):
+    try:
+        return IdempotencyRecord.objects.select_for_update().get(
+            user=user,
+            operation=operation,
+            key=key,
+        )
+    except IdempotencyRecord.DoesNotExist:
+        try:
+            with transaction.atomic():
+                return IdempotencyRecord.objects.create(
+                    user=user,
+                    operation=operation,
+                    key=key,
+                    request_hash=payload_hash,
+                    cancelled_at=cancelled_at,
+                )
+        except IntegrityError:
+            return IdempotencyRecord.objects.select_for_update().get(
+                user=user,
+                operation=operation,
+                key=key,
+            )
+
+
 def execute_idempotent(*, request, operation, payload, function):
     """Lock the idempotency record before invoking any wallet operation."""
     idempotency_key = validate_idempotency_key(request)
     payload_hash = request_hash(operation, payload)
     with transaction.atomic():
-        try:
-            record = IdempotencyRecord.objects.select_for_update().get(
-                user=request.user,
-                operation=operation,
-                key=idempotency_key,
-            )
-        except IdempotencyRecord.DoesNotExist:
-            try:
-                with transaction.atomic():
-                    record = IdempotencyRecord.objects.create(
-                        user=request.user,
-                        operation=operation,
-                        key=idempotency_key,
-                        request_hash=payload_hash,
-                    )
-            except IntegrityError:
-                record = IdempotencyRecord.objects.select_for_update().get(
-                    user=request.user,
-                    operation=operation,
-                    key=idempotency_key,
-                )
+        record = lock_or_create_idempotency_record(
+            user=request.user,
+            operation=operation,
+            key=idempotency_key,
+            payload_hash=payload_hash,
+        )
 
+        if record.cancelled_at:
+            raise IdempotencyOperationCancelled("This transfer was cancelled before it was processed.")
         if record.request_hash != payload_hash:
             raise IdempotencyConflict(
                 "This Idempotency-Key was already used with different request data"
             )
         if record.transaction_id:
             return record.transaction
+
+        if (record.response_data or {}).get('reference'):
+            raise IdempotencyOperationUnresolved(
+                "The operation status cannot be confirmed yet; the idempotency key remains protected."
+            )
 
         txn = function()
         record.transaction = txn

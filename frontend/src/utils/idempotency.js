@@ -33,8 +33,13 @@ function isPendingOperation(value) {
     value.version === 1 &&
     typeof value.operation === 'string' &&
     typeof value.key === 'string' &&
-    ['in_flight', 'uncertain', 'rejected'].includes(value.state) &&
-    (value.fingerprint === null || typeof value.fingerprint === 'string') &&
+    ['awaiting_pin', 'in_flight', 'uncertain', 'rejected'].includes(value.state) &&
+    (value.fingerprint === undefined || value.fingerprint === null || typeof value.fingerprint === 'string') &&
+    (value.details === undefined || (
+      value.details !== null &&
+      typeof value.details === 'object' &&
+      !Array.isArray(value.details)
+    )) &&
     (value.previouslyUncertain === undefined || typeof value.previouslyUncertain === 'boolean')
   );
 }
@@ -61,6 +66,7 @@ export function readPendingOperation(storage) {
     }
     return {
       ...pendingOperation,
+      fingerprint: pendingOperation.fingerprint ?? null,
       previouslyUncertain: pendingOperation.previouslyUncertain ?? pendingOperation.state === 'uncertain',
     };
   }
@@ -135,13 +141,23 @@ export async function fingerprintOperation(payload, cryptoApi = globalThis.crypt
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function beginPendingOperation(storage, operation, fingerprint, generateKey = createIdempotencyKey) {
+export function isValidOperationFingerprint(fingerprint) {
+  return typeof fingerprint === 'string' && /^[a-f0-9]{64}$/.test(fingerprint);
+}
+
+export function beginPendingOperation(
+  storage,
+  operation,
+  fingerprint,
+  generateKey = createIdempotencyKey,
+  details
+) {
   let pendingOperation = readPendingOperation(storage);
 
   if (
     pendingOperation &&
     pendingOperation.operation !== operation &&
-    ['in_flight', 'uncertain'].includes(pendingOperation.state)
+    ['awaiting_pin', 'in_flight', 'uncertain'].includes(pendingOperation.state)
   ) {
     throw new Error('Resolve the pending financial operation before starting another one.');
   }
@@ -153,8 +169,13 @@ export function beginPendingOperation(storage, operation, fingerprint, generateK
       throw new Error('This financial operation is already in progress.');
     }
     if (
-      pendingOperation.state === 'uncertain' &&
-      pendingOperation.fingerprint &&
+      ['awaiting_pin', 'uncertain'].includes(pendingOperation.state) &&
+      !isValidOperationFingerprint(pendingOperation.fingerprint)
+    ) {
+      throw new Error('This pending operation must be reconciled before it can be retried.');
+    }
+    if (
+      ['awaiting_pin', 'uncertain'].includes(pendingOperation.state) &&
       pendingOperation.fingerprint !== fingerprint
     ) {
       throw new Error('Retry the uncertain operation with the same details.');
@@ -169,10 +190,70 @@ export function beginPendingOperation(storage, operation, fingerprint, generateK
     key: pendingOperation?.key || generateKey(),
     state: 'in_flight',
     fingerprint,
+    details: details ? canonicalize(details) : pendingOperation?.details,
     previouslyUncertain: pendingOperation?.state === 'uncertain' || pendingOperation?.previouslyUncertain === true,
   };
   writePendingOperation(storage, nextOperation);
   return nextOperation.key;
+}
+
+export async function preparePendingOperation(
+  storage,
+  operation,
+  payload,
+  details,
+  generateKey = createIdempotencyKey
+) {
+  const fingerprint = await fingerprintOperation(payload);
+  const pendingOperation = readPendingOperation(storage);
+  if (
+    pendingOperation &&
+    pendingOperation.operation !== operation &&
+    ['awaiting_pin', 'in_flight', 'uncertain'].includes(pendingOperation.state)
+  ) {
+    throw new Error('Resolve the pending financial operation before starting another one.');
+  }
+
+  if (pendingOperation?.operation === operation) {
+    if (pendingOperation.state === 'rejected') {
+      throw new Error('Start a new operation after correcting the rejected request.');
+    }
+    if (pendingOperation.state === 'in_flight') {
+      throw new Error('This financial operation is already in progress.');
+    }
+    if (
+      pendingOperation.state === 'uncertain' &&
+      !isValidOperationFingerprint(pendingOperation.fingerprint)
+    ) {
+      throw new Error('This pending operation must be reconciled before it can be retried.');
+    }
+    if (
+      ['awaiting_pin', 'uncertain'].includes(pendingOperation.state) &&
+      pendingOperation.fingerprint !== fingerprint
+    ) {
+      throw new Error('The details do not match the saved pending operation.');
+    }
+    if (pendingOperation.state === 'uncertain') {
+      const updatedOperation = {
+        ...pendingOperation,
+        details: canonicalize(details || payload),
+      };
+      writePendingOperation(storage, updatedOperation);
+      return pendingOperation.key;
+    }
+  }
+
+  const preparedOperation = {
+    version: 1,
+    operation,
+    key: pendingOperation?.key || generateKey(),
+    state: 'awaiting_pin',
+    fingerprint,
+    details: canonicalize(details || payload),
+    previouslyUncertain: false,
+  };
+  writePendingOperation(storage, preparedOperation);
+  return preparedOperation.key;
 }
 
 export function classifyFailedAttempt(error) {
@@ -199,7 +280,7 @@ export function recordFailedAttempt(storage, operation, error) {
   }
 
   const outcome = classifyFailedAttempt(error);
-  const remainsUncertain = outcome === 'uncertain' || pendingOperation.previouslyUncertain;
+  const remainsUncertain = outcome === 'uncertain';
   const failedOperation = {
     ...pendingOperation,
     state: remainsUncertain ? 'uncertain' : 'rejected',
@@ -219,7 +300,7 @@ export function clearPendingOperation(storage, operation, key) {
   if (
     pendingOperation?.operation === operation &&
     pendingOperation.key === key &&
-    ['in_flight', 'uncertain'].includes(pendingOperation.state)
+    ['awaiting_pin', 'in_flight', 'uncertain'].includes(pendingOperation.state)
   ) {
     storage.removeItem(PENDING_OPERATION_STORAGE_NAME);
     return true;
@@ -230,6 +311,15 @@ export function clearPendingOperation(storage, operation, key) {
 export function startNewOperation(storage, operation) {
   const pendingOperation = readPendingOperation(storage);
   if (pendingOperation?.operation !== operation || pendingOperation.state !== 'rejected') {
+    return false;
+  }
+  storage.removeItem(PENDING_OPERATION_STORAGE_NAME);
+  return true;
+}
+
+export function cancelPreparedOperation(storage, operation) {
+  const pendingOperation = readPendingOperation(storage);
+  if (pendingOperation?.operation !== operation || pendingOperation.state !== 'awaiting_pin') {
     return false;
   }
   storage.removeItem(PENDING_OPERATION_STORAGE_NAME);

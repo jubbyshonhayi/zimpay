@@ -193,7 +193,7 @@ function PayMerchant() {
   const currentWallet = formData.currency === 'USD' ? wallets?.usd_wallet : wallets?.zwl_wallet;
 
   return (
-    <section className="page-card">
+    <section className="page-card merchant-payment-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">Payments</p>

@@ -14,6 +14,7 @@ function Deposit() {
   const [linkedAccounts, setLinkedAccounts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -48,6 +49,7 @@ function Deposit() {
     event.preventDefault();
     setError('');
     setSuccess('');
+    setNotice('');
 
     if (idempotency.canStartNew) {
       setError('Start a new operation after correcting the rejected deposit.');
@@ -78,9 +80,18 @@ function Deposit() {
       };
       const idempotencyKey = await idempotency.begin(payload);
       const response = await depositMoney(payload, idempotencyKey);
-      // Handle new standardized response format
-      const reference = response.data.data?.reference || response.data?.reference || 'Deposit completed';
-      setSuccess(`Deposit successful! Reference: ${reference}`);
+      const data = response.data?.data || response.data;
+      const transaction = data?.transaction;
+      const reference = data?.reference || transaction?.reference || 'completed';
+      if (transaction?.external_funds_moved !== true) {
+        setNotice(
+          transaction?.simulation && transaction.external_funds_moved === false
+            ? `Development simulation recorded in the ZimPay ledger only. No external funds moved. Reference: ${reference}`
+            : `The request was recorded, but external settlement is not confirmed. Check your linked account before relying on it. Reference: ${reference}`
+        );
+      } else {
+        setSuccess(`Deposit successful. Reference: ${reference}`);
+      }
       idempotency.complete(idempotencyKey);
       setAmount('');
       setLinkedAccountId('');
@@ -94,15 +105,17 @@ function Deposit() {
   };
 
   return (
-    <section className="page-card">
+    <section className="page-card wallet-action-page deposit-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Add Money</p>
+          <p className="eyebrow">Add money</p>
           <h1>Deposit to your wallet</h1>
+          <p className="page-description">Select a wallet currency and the linked account you want to use for this deposit.</p>
         </div>
       </div>
 
       {success && <Alert type="success">{success}</Alert>}
+      {notice && <Alert type="warning" autoDismiss={false}>{notice}</Alert>}
       {error && <Alert type="error" autoDismiss={false}>{error}</Alert>}
       <PendingOperationNotice
         needsResume={idempotency.needsResume}
@@ -111,14 +124,18 @@ function Deposit() {
         onResume={idempotency.resume}
         onStartNew={idempotency.startNew}
       />
+      <Alert type="warning" autoDismiss={false}>
+        In development, linked-account deposits are simulations: the ZimPay ledger may update, but no external funds move.
+      </Alert>
 
       {/* Currency Selector */}
       <div className="currency-selector">
-        <label>Select currency:</label>
-        <div className="currency-buttons">
+        <span className="currency-selector-label" id="deposit-currency-label">Add funds to</span>
+        <div className="currency-buttons" role="group" aria-labelledby="deposit-currency-label">
           <button
             type="button"
             className={`currency-btn ${currency === 'USD' ? 'active' : ''}`}
+            aria-pressed={currency === 'USD'}
             onClick={() => setCurrency('USD')}
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
@@ -127,6 +144,7 @@ function Deposit() {
           <button
             type="button"
             className={`currency-btn ${currency === 'ZWL' ? 'active' : ''}`}
+            aria-pressed={currency === 'ZWL'}
             onClick={() => setCurrency('ZWL')}
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
@@ -151,7 +169,7 @@ function Deposit() {
             ))}
           </select>
           {filteredAccounts.length === 0 && (
-            <small style={{ color: '#ffc107' }}>
+            <small className="field-warning">
               No linked accounts for {currency}.{' '}
               <Link to="/linked-accounts">Link an account</Link>
             </small>
@@ -166,7 +184,8 @@ function Deposit() {
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             step="0.01"
-            min="0"
+            min="0.01"
+            required
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           />
         </label>
@@ -181,10 +200,9 @@ function Deposit() {
       </form>
 
       <div className="info-box">
-        <h3>How Deposits Work</h3>
+        <h3>Before you deposit</h3>
         <p>
-          Select a linked {currency} account and enter the amount to add to your Zim Pay wallet.
-          Your balance will update instantly.
+          Only linked accounts in {currency} are shown. Review the selected account and amount before submitting.
         </p>
       </div>
     </section>

@@ -42,7 +42,7 @@ function App() {
     <div className="app-shell">
       <Navbar />
       <main className={`content-area content-area--${contentWidth}`}>
-        <Suspense fallback={<div className="loader">Loading page…</div>}>
+        <Suspense fallback={<div className="loader" role="status">Loading page…</div>}>
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />

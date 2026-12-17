@@ -215,6 +215,11 @@ function Transactions() {
                       <p className="transaction-value">{item.type}</p>
                     </div>
                   </div>
+                  {txn.simulation && txn.external_funds_moved === false && (
+                    <p className="transaction-simulation-note">
+                      Development simulation only — no external funds moved.
+                    </p>
+                  )}
                 </article>
               );
             })

@@ -41,6 +41,7 @@ from wallet.views import (
 # Transaction views
 from transactions.views import (
     SendMoneyView,
+    CancelSendMoneyView,
     DepositMoneyView,
     WithdrawMoneyView,
     TransactionListView,
@@ -92,6 +93,7 @@ urlpatterns = [
     
     # ============ TRANSACTION ENDPOINTS ============
     path('api/send/', SendMoneyView.as_view(), name='send-money'),
+    path('api/send/cancel/', CancelSendMoneyView.as_view(), name='send-money-cancel'),
     path('api/deposit/', DepositMoneyView.as_view(), name='deposit'),
     path('api/withdraw/', WithdrawMoneyView.as_view(), name='withdraw'),
     path('api/transactions/', TransactionListView.as_view(), name='transaction-list'),

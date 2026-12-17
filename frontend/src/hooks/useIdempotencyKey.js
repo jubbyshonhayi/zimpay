@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   beginPendingOperation,
+  cancelPreparedOperation,
   clearPendingOperation,
   fingerprintOperation,
+  isValidOperationFingerprint,
+  preparePendingOperation,
   readPendingOperation,
   recoverPendingOperation,
   recordFailedAttempt,
@@ -21,35 +24,76 @@ export function useIdempotencyKey(operation) {
   }, [operation]);
 
   const operationRecord = pendingOperation?.operation === operation ? pendingOperation : null;
-  const isUnresolved = pendingOperation && ['in_flight', 'uncertain'].includes(pendingOperation.state);
+  const isUnresolved = pendingOperation &&
+    ['awaiting_pin', 'in_flight', 'uncertain'].includes(pendingOperation.state);
   const blockedOperation = (
     pendingOperation?.operation !== operation && isUnresolved
       ? pendingOperation.operation
       : null
   );
   const state = operationRecord?.state || 'ready';
-  const needsResume = operationRecord?.state === 'uncertain' && resumedOperation !== operation;
+  const needsResume = ['awaiting_pin', 'uncertain'].includes(operationRecord?.state) &&
+    resumedOperation !== operation;
   const canStartNew = operationRecord?.state === 'rejected';
   const attempted = operationRecord?.state === 'in_flight';
 
   const resume = useCallback(() => {
     const storedOperation = readPendingOperation(window.sessionStorage);
-    if (storedOperation?.operation === operation && storedOperation.state === 'uncertain') {
+    if (
+      storedOperation?.operation === operation &&
+      ['awaiting_pin', 'uncertain'].includes(storedOperation.state)
+    ) {
       setPendingOperation(storedOperation);
       setResumedOperation(operation);
     }
   }, [operation]);
 
-  const begin = useCallback(async (payload) => {
+  const matchesPendingOperation = useCallback(async (payload) => {
+    const storedOperation = readPendingOperation(window.sessionStorage);
+    if (
+      storedOperation?.operation !== operation ||
+      !['awaiting_pin', 'uncertain'].includes(storedOperation.state)
+    ) {
+      return true;
+    }
+
+    if (resumedOperation !== operation) {
+      throw new Error('Resume the pending operation before retrying it.');
+    }
+    if (!isValidOperationFingerprint(storedOperation.fingerprint)) {
+      return false;
+    }
+
+    const fingerprint = await fingerprintOperation(payload);
+    return storedOperation.fingerprint === fingerprint;
+  }, [operation, resumedOperation]);
+
+  const prepare = useCallback(async (payload, details) => {
+    const key = await preparePendingOperation(
+      window.sessionStorage,
+      operation,
+      payload,
+      details
+    );
+    setPendingOperation(readPendingOperation(window.sessionStorage));
+    setResumedOperation(operation);
+    return key;
+  }, [operation]);
+
+  const begin = useCallback(async (payload, details) => {
     const storedOperation = readPendingOperation(window.sessionStorage);
     if (
       storedOperation?.operation !== operation &&
       storedOperation &&
-      ['in_flight', 'uncertain'].includes(storedOperation.state)
+      ['awaiting_pin', 'in_flight', 'uncertain'].includes(storedOperation.state)
     ) {
       throw new Error('Resolve the pending financial operation before starting another one.');
     }
-    if (storedOperation?.operation === operation && storedOperation.state === 'uncertain' && needsResume) {
+    if (
+      storedOperation?.operation === operation &&
+      ['awaiting_pin', 'uncertain'].includes(storedOperation.state) &&
+      needsResume
+    ) {
       throw new Error('Resume the pending operation before retrying it.');
     }
 
@@ -57,7 +101,9 @@ export function useIdempotencyKey(operation) {
     const key = beginPendingOperation(
       window.sessionStorage,
       operation,
-      fingerprint
+      fingerprint,
+      undefined,
+      details
     );
     setPendingOperation(readPendingOperation(window.sessionStorage));
     setResumedOperation(null);
@@ -65,6 +111,25 @@ export function useIdempotencyKey(operation) {
   }, [needsResume, operation]);
 
   const complete = useCallback((key) => {
+    const cleared = clearPendingOperation(window.sessionStorage, operation, key);
+    if (!cleared) {
+      return false;
+    }
+    setPendingOperation(readPendingOperation(window.sessionStorage));
+    setResumedOperation(null);
+    return true;
+  }, [operation]);
+
+  const cancelPrepared = useCallback(() => {
+    if (!cancelPreparedOperation(window.sessionStorage, operation)) {
+      return false;
+    }
+    setPendingOperation(readPendingOperation(window.sessionStorage));
+    setResumedOperation(null);
+    return true;
+  }, [operation]);
+
+  const clearAfterReconciliation = useCallback((key) => {
     const cleared = clearPendingOperation(window.sessionStorage, operation, key);
     if (!cleared) {
       return false;
@@ -93,15 +158,21 @@ export function useIdempotencyKey(operation) {
 
   return {
     key: operationRecord?.key || null,
+    fingerprint: operationRecord?.fingerprint || null,
     state,
+    details: operationRecord?.details || null,
     needsResume,
     attempted: Boolean(attempted),
     canStartNew,
     blockedOperation,
     resume,
+    matchesPendingOperation,
+    prepare,
     begin,
     complete,
     fail,
     startNew,
+    cancelPrepared,
+    clearAfterReconciliation,
   };
 }

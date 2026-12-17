@@ -22,6 +22,7 @@ class IdempotencyRecord(models.Model):
         related_name='idempotency_record',
     )
     response_data = models.JSONField(default=dict, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

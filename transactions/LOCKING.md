@@ -25,6 +25,11 @@ transaction. Linked-account lookups are not row-locked.
 ## Audited financial lock sites
 
 - `execute_idempotent()` serializes the operation record before its callback.
+- `CancelSendMoneyView` locks or creates the same owner-scoped idempotency record
+  inside a transaction. It returns an existing transaction outcome or writes a
+  cancellation tombstone only when no transaction is recorded; records with a
+  reference but no linked transaction remain unresolved, and retries do not
+  invoke the financial callback. It does not acquire wallet or merchant locks.
 - `process_transaction()` locks all involved wallets through the shared helper,
   then locks related merchants in primary-key order. Transfer, merchant payment,
   and merchant scan-to-pay use this processor.

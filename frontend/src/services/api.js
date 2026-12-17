@@ -138,6 +138,10 @@ export function sendMoney(payload, idempotencyKey) {
   return api.post('/api/send/', payload, withIdempotency({}, idempotencyKey));
 }
 
+export function reconcileSendMoney(idempotencyKey) {
+  return api.post('/api/send/cancel/', {}, withIdempotency({}, idempotencyKey));
+}
+
 export function lookupUser(phone) {
   return api.get('/api/users/lookup/', { params: { phone } });
 }

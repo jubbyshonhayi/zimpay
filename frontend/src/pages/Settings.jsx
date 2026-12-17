@@ -6,11 +6,12 @@ function Settings() {
   const { user } = useAuth();
   const navigate = useNavigate();
   return (
-    <section className="page-card">
+    <section className="page-card personal-settings-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Settings</p>
-          <h1>Account Settings</h1>
+          <p className="eyebrow">Personal account</p>
+          <h1>Settings</h1>
+          <p className="page-description">Manage your profile, transaction security and linked payment accounts.</p>
         </div>
       </div>
 

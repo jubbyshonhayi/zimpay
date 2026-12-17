@@ -53,13 +53,13 @@ function SetPin() {
   };
 
   return (
-    <section className="page-card">
+    <section className="page-card security-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">Security PIN</p>
           <h1>Set your 4-digit PIN</h1>
           <p className="page-description">
-            A PIN keeps your money safe when you send, withdraw, or pay a merchant.
+            Use this 4-digit PIN to authorize sending, withdrawing, and merchant payments. Choose one you do not use elsewhere.
           </p>
         </div>
       </div>
@@ -81,6 +81,7 @@ function SetPin() {
           <input
             type="password"
             inputMode="numeric"
+            autoComplete="new-password"
             maxLength={4}
             value={pin}
             onChange={(event) => updatePin(setPin)(event.target.value)}
@@ -95,6 +96,7 @@ function SetPin() {
           <input
             type="password"
             inputMode="numeric"
+            autoComplete="new-password"
             maxLength={4}
             value={confirmPin}
             onChange={(event) => updatePin(setConfirmPin)(event.target.value)}

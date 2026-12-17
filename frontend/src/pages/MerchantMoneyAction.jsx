@@ -269,14 +269,14 @@ function SupportedMerchantMoneyAction({ action, actionDefinition }) {
 
   if (initialLoading) {
     return (
-      <section className="page-card">
-        <div className="loader">Loading merchant action...</div>
+      <section className="page-card wallet-action-page merchant-action-page">
+        <div className="loader" role="status">Loading merchant action...</div>
       </section>
     );
   }
 
   return (
-    <section className="page-card">
+    <section className="page-card wallet-action-page merchant-action-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">{copy.eyebrow}</p>
@@ -307,11 +307,12 @@ function SupportedMerchantMoneyAction({ action, actionDefinition }) {
       />
 
       <div className="currency-selector">
-        <label>Select currency:</label>
-        <div className="currency-buttons">
+        <span className="currency-selector-label" id="merchant-action-currency-label">Use merchant wallet</span>
+        <div className="currency-buttons" role="group" aria-labelledby="merchant-action-currency-label">
           <button
             type="button"
             className={`currency-btn ${currency === 'USD' ? 'active' : ''}`}
+            aria-pressed={currency === 'USD'}
             onClick={() => setCurrency('USD')}
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
@@ -320,6 +321,7 @@ function SupportedMerchantMoneyAction({ action, actionDefinition }) {
           <button
             type="button"
             className={`currency-btn ${currency === 'ZWL' ? 'active' : ''}`}
+            aria-pressed={currency === 'ZWL'}
             onClick={() => setCurrency('ZWL')}
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
@@ -345,7 +347,7 @@ function SupportedMerchantMoneyAction({ action, actionDefinition }) {
               ))}
             </select>
             {filteredAccounts.length === 0 && (
-              <small style={{ color: '#92400e' }}>
+              <small className="field-warning">
                 No linked accounts for {currency}. <Link to="/linked-accounts">Link an account</Link>
               </small>
             )}
@@ -360,8 +362,9 @@ function SupportedMerchantMoneyAction({ action, actionDefinition }) {
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
             step="0.01"
-            min="0"
+            min="0.01"
             max={action !== 'deposit' ? currentWallet?.balance || 9999999 : undefined}
+            required
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           />
           {currentWallet && <small>Merchant balance: {Number(currentWallet.balance).toFixed(2)} {currency}</small>}

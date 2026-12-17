@@ -9,7 +9,6 @@ function ScanQRCode() {
   const location = useLocation();
   const scanTarget = location.state?.scanTarget || 'generic';
   const [scanError, setScanError] = useState('');
-  const [scanResult, setScanResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
   const videoRef = useRef(null);
@@ -29,7 +28,6 @@ function ScanQRCode() {
 
   const startScanner = async () => {
     setScanError('');
-    setScanResult(null);
     setScanning(true);
 
     if (!videoRef.current) {
@@ -126,11 +124,16 @@ function ScanQRCode() {
   };
 
   return (
-    <section className="page-card">
+    <section className="page-card scan-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Scan QR</p>
-          <h1>Scan to send money</h1>
+          <p className="eyebrow">{scanTarget === 'merchant' ? 'Business payment' : 'Personal payment'}</p>
+          <h1>{scanTarget === 'merchant' ? 'Scan a merchant QR code' : 'Scan to send money'}</h1>
+          <p className="page-description">
+            {scanTarget === 'merchant'
+              ? 'Scan a business code to open its payment details, then review the amount before authorizing.'
+              : 'Scan a personal code to confirm the recipient before entering your transfer details.'}
+          </p>
         </div>
       </div>
 
@@ -144,9 +147,9 @@ function ScanQRCode() {
       )}
 
       <div className="scan-card">
-        <video ref={videoRef} className="scan-video" muted playsInline />
-        {scanning && <div className="scan-overlay">Scanning for QR code...</div>}
-        {loading && <div className="scan-overlay">Verifying QR code...</div>}
+        <video ref={videoRef} className="scan-video" muted playsInline aria-hidden="true" />
+        {scanning && <div className="scan-overlay" role="status" aria-live="polite">Scanning for QR code...</div>}
+        {loading && <div className="scan-overlay" role="status" aria-live="polite">Verifying QR code...</div>}
       </div>
 
       <div className="info-box">

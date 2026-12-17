@@ -252,7 +252,7 @@ function MerchantScanToPay() {
   };
 
   return (
-    <section className="page-card">
+    <section className="page-card merchant-scan-page scan-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">Merchant scan payment</p>
@@ -285,7 +285,7 @@ function MerchantScanToPay() {
       <div className="scan-card">
         <video ref={videoRef} className="scan-video" muted playsInline />
         {(scanning || loading) && (
-          <div className="scan-overlay">
+          <div className="scan-overlay" role="status" aria-live="polite">
             {loading ? 'Verifying recipient...' : 'Scanning for a ZimPay payment QR code...'}
           </div>
         )}
@@ -337,34 +337,30 @@ function MerchantScanToPay() {
           </div>
         )}
 
-        <div className="form-field">
-          <label>
-            Amount
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0.00"
-              disabled={idempotency.attempted && !idempotency.needsResume}
-            />
-          </label>
-        </div>
+        <label className="form-field">
+          <span>Amount ({currency})</span>
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder="0.00"
+            disabled={idempotency.attempted && !idempotency.needsResume}
+          />
+        </label>
 
-        <div className="form-field">
-          <label>
-            Currency
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              disabled={idempotency.attempted && !idempotency.needsResume}
-            >
-              <option value="USD">USD</option>
-              <option value="ZWL">ZWL</option>
-            </select>
-          </label>
-        </div>
+        <label className="form-field">
+          <span>Currency</span>
+          <select
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            disabled={idempotency.attempted && !idempotency.needsResume}
+          >
+            <option value="USD">USD</option>
+            <option value="ZWL">ZWL</option>
+          </select>
+        </label>
 
         <div className="form-actions">
           <button className="secondary-button" type="button" onClick={handleRetry} disabled={scanning || loading || idempotency.attempted}>

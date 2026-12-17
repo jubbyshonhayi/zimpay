@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 from typing import Any
 from django.core.exceptions import ImproperlyConfigured
+from corsheaders.defaults import default_headers
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -53,6 +54,12 @@ CORS_ALLOWED_ORIGINS = [
 ]
 if '*' in CORS_ALLOWED_ORIGINS:
     raise ImproperlyConfigured('Wildcard CORS origins are not permitted')
+
+
+CORS_ALLOW_HEADERS = (
+    *default_headers,
+    "idempotency-key",
+)
 
 # Enable open CORS for local development so frontend can reach the API from Vite.
 CORS_ALLOW_ALL_ORIGINS = False

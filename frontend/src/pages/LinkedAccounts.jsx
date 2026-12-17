@@ -13,10 +13,9 @@ function LinkedAccounts() {
   const navigate = useNavigate();
   const { notify } = useNotification();
   const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [validationError, setValidationError] = useState(false);
-  const [isCreating, setIsCreating] = useState(false);
 
   const [formData, setFormData] = useState({
     provider: 'ECOCASH',
@@ -100,27 +99,35 @@ function LinkedAccounts() {
         notify('Account unlinked successfully.', { type: 'success' });
         await loadAccounts();
       } catch (err) {
-        setError('Unable to unlink account');
+        setError(err.message || 'Unable to unlink account');
       }
     }
   };
 
   return (
-    <section className="page-card">
+    <section className="page-card linked-accounts-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Linked Accounts</p>
+          <p className="eyebrow">Personal account</p>
           <h1>Manage your linked accounts</h1>
+          <p className="page-description">Link an external account to use it for wallet deposits and withdrawals.</p>
         </div>
       </div>
 
       {error && <Alert type="error" autoDismiss={!validationError}>{error}</Alert>}
 
       {/* Existing Accounts */}
-      <div className="linked-accounts-list">
-        <h2>Your Linked Accounts</h2>
+      <div className="linked-accounts-list" aria-busy={loading}>
+        <div className="linked-accounts-heading">
+          <h2>Your linked accounts</h2>
+          {!loading && accounts.length > 0 && (
+            <span>{accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</span>
+          )}
+        </div>
         
-        {accounts.length === 0 ? (
+        {loading && accounts.length === 0 ? (
+          <p className="loader" role="status">Loading linked accounts...</p>
+        ) : accounts.length === 0 ? (
           <p className="empty-state">No linked accounts yet. Add one below.</p>
         ) : (
           <div className="accounts-grid">
@@ -136,7 +143,7 @@ function LinkedAccounts() {
                   <p><strong>Name:</strong> {account.account_name}</p>
                   <p><strong>Identifier:</strong> {account.account_identifier}</p>
                   <p><strong>Currency:</strong> {account.currency_display}</p>
-                  <p><strong>Added:</strong> {new Date(account.created_at).toLocaleDateString()}</p>
+                  <p><strong>Added:</strong> {account.created_at ? new Date(account.created_at).toLocaleDateString() : 'Not available'}</p>
                 </div>
                 <div className="account-actions">
                   <button
@@ -156,6 +163,7 @@ function LinkedAccounts() {
       {/* Create New Account Form */}
       <div className="add-account-form">
         <h2>Link New Account</h2>
+        <p className="page-description">Account details are used to identify the destination or source account.</p>
         
         <form onSubmit={handleCreateAccount} className="form-grid">
           <label className="form-field">

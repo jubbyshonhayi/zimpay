@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   beginPendingOperation,
+  cancelPreparedOperation,
   classifyFailedAttempt,
   clearPendingOperation,
   createIdempotencyKey,
   fingerprintOperation,
   PENDING_OPERATION_STORAGE_NAME,
+  preparePendingOperation,
   readPendingOperation,
   recoverPendingOperation,
   recordFailedAttempt,
@@ -86,7 +88,8 @@ test('uncertain retries retain the original key and reject changed operation det
   assert.equal(retryKey, firstKey);
   assert.equal(keys.count(), 1);
   recordFailedAttempt(storage, 'personal-send', { status: 401 });
-  assert.equal(readPendingOperation(storage).state, 'uncertain');
+  assert.equal(readPendingOperation(storage).state, 'rejected');
+  assert.equal(startNewOperation(storage, 'personal-send'), true);
 });
 
 test('a successful operation clears its persisted state before the next operation', async () => {
@@ -189,6 +192,82 @@ test('fingerprints are stable, distinguish operation details, and exclude PINs',
   assert.notEqual(first, changed);
 });
 
+test('pending operations persist recoverable details without sensitive fields', async () => {
+  const storage = memoryStorage();
+  const payload = {
+    amount: 12.34,
+    currency: 'USD',
+    receiver_phone: '+263770000001',
+    transaction_pin: '1234',
+  };
+  const fingerprint = await operationFingerprint(payload);
+
+  beginPendingOperation(storage, 'personal-send', fingerprint, () => 'recoverable-key', payload);
+  const recovered = recoverPendingOperation(storage);
+
+  assert.equal(recovered.state, 'uncertain');
+  assert.equal(recovered.key, 'recoverable-key');
+  assert.deepEqual(recovered.details, {
+    amount: 12.34,
+    currency: 'USD',
+    receiver_phone: '+263770000001',
+  });
+});
+
+test('prepared operations restore exact details, retain their key, and can be cancelled before dispatch', async () => {
+  const storage = memoryStorage();
+  const keys = deterministicKeys();
+  const payload = {
+    receiver_phone: '+263770000001',
+    amount: Number('1234567890123.45'),
+    currency: 'USD',
+  };
+  const details = {
+    receiver_phone: '+263770000001',
+    canonical_receiver_phone: '+263770000001',
+    amount: '1234567890123.45',
+    currency: 'USD',
+  };
+
+  const key = await preparePendingOperation(
+    storage,
+    'personal-send',
+    payload,
+    details,
+    keys.generate,
+  );
+  const recovered = readPendingOperation(storage);
+  assert.equal(recovered.state, 'awaiting_pin');
+  assert.deepEqual(recovered.details, details);
+  assert.equal(recoverPendingOperation(storage).state, 'awaiting_pin');
+  assert.throws(
+    () => beginPendingOperation(storage, 'merchant-payment', recovered.fingerprint, keys.generate),
+    /Resolve the pending financial operation/
+  );
+
+  const dispatchKey = beginPendingOperation(
+    storage,
+    'personal-send',
+    recovered.fingerprint,
+    keys.generate,
+    details,
+  );
+  assert.equal(dispatchKey, key);
+  assert.equal(cancelPreparedOperation(storage, 'personal-send'), false);
+
+  const unsubmittedStorage = memoryStorage();
+  const preparedKey = await preparePendingOperation(
+    unsubmittedStorage,
+    'personal-send',
+    payload,
+    details,
+    keys.generate,
+  );
+  assert.equal(cancelPreparedOperation(unsubmittedStorage, 'personal-send'), true);
+  assert.equal(readPendingOperation(unsubmittedStorage), null);
+  assert.notEqual(keys.generate(), preparedKey);
+});
+
 test('legacy pending keys migrate conservatively to uncertain state', () => {
   const storage = memoryStorage({
     [PENDING_OPERATION_STORAGE_NAME]: 'personal-send',
@@ -199,7 +278,48 @@ test('legacy pending keys migrate conservatively to uncertain state', () => {
   const migrated = recoverPendingOperation(storage);
   assert.equal(migrated.state, 'uncertain');
   assert.equal(migrated.key, 'legacy-key');
+  assert.equal(migrated.fingerprint, null);
+  assert.equal(migrated.details, undefined);
   assert.equal(storage.getItem('zimPayPendingIdempotency:personal-send'), null);
+});
+
+test('legacy uncertain keys without fingerprints cannot acquire new details or fingerprints', async () => {
+  const pending = {
+    version: 1,
+    operation: 'personal-send',
+    key: 'legacy-unverified-key',
+    state: 'uncertain',
+  };
+  const storage = memoryStorage({
+    [PENDING_OPERATION_STORAGE_NAME]: JSON.stringify(pending),
+  });
+  const keys = deterministicKeys();
+  const payload = {
+    receiver_phone: '+263771234567',
+    amount: 12.34,
+    currency: 'USD',
+  };
+  const fingerprint = await operationFingerprint(payload);
+
+  assert.equal(readPendingOperation(storage).fingerprint, null);
+  assert.throws(
+    () => beginPendingOperation(storage, 'personal-send', fingerprint, keys.generate, payload),
+    /must be reconciled before it can be retried/,
+  );
+  await assert.rejects(
+    preparePendingOperation(storage, 'personal-send', payload, {
+      receiver_phone: '+263771234567',
+      amount: '12.34',
+      currency: 'USD',
+    }, keys.generate),
+    /must be reconciled before it can be retried/,
+  );
+
+  const retained = readPendingOperation(storage);
+  assert.equal(retained.key, 'legacy-unverified-key');
+  assert.equal(retained.fingerprint, null);
+  assert.equal(retained.details, undefined);
+  assert.equal(keys.count(), 0);
 });
 
 test('failure classification distinguishes definite rejection from ambiguous outcomes', () => {

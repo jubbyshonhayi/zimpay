@@ -4,8 +4,8 @@ from django.test import TestCase
 
 from accounts.models import User
 from merchants.models import Merchant
-from transactions.models import Transaction
-from transactions.services import merchant_withdraw, process_transaction
+from transactions.models import IdempotencyRecord, Transaction
+from transactions.services import merchant_withdraw, process_transaction, request_hash
 from wallet.models import Wallet
 from wallet.services import lock_wallets_in_pk_order
 from rest_framework.test import APIClient
@@ -119,6 +119,232 @@ class PersonalTransactionHistoryTests(TestCase):
         self.assertEqual(invalid_range.status_code, 400)
         invalid_currency = self.get_history(currency='GBP')
         self.assertEqual(invalid_currency.status_code, 400)
+
+
+class SendMoneyAmountAPITests(TestCase):
+    def setUp(self):
+        self.sender = User.objects.create_user(
+            phone_number='+263770000301',
+            password='TestPass123!',
+            full_name='Transfer Sender',
+        )
+        self.receiver = User.objects.create_user(
+            phone_number='+263770000302',
+            password='TestPass123!',
+            full_name='Transfer Receiver',
+        )
+        self.sender.set_transaction_pin('1234')
+        self.sender_wallet = Wallet.objects.get(
+            user=self.sender,
+            currency='USD',
+            wallet_type='PERSONAL',
+        )
+        self.receiver_wallet = Wallet.objects.get(
+            user=self.receiver,
+            currency='USD',
+            wallet_type='PERSONAL',
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.sender)
+
+    def post_send(self, amount, key, pin='1234'):
+        return self.client.post(
+            '/api/send/',
+            {
+                'receiver_phone': self.receiver.phone_number,
+                'amount': amount,
+                'currency': 'USD',
+                'transaction_pin': pin,
+            },
+            format='json',
+            HTTP_IDEMPOTENCY_KEY=key,
+        )
+
+    def reconcile_send(self, key, client=None):
+        return (client or self.client).post(
+            '/api/send/cancel/',
+            {},
+            format='json',
+            HTTP_IDEMPOTENCY_KEY=key,
+        )
+
+    def test_positive_amount_with_zero_balance_returns_insufficient_balance_without_mutation(self):
+        response = self.post_send('12.34', 'zero-balance-send')
+
+        self.assertEqual(response.status_code, 400, response.json())
+        self.assertIn('Insufficient balance', response.json()['message'])
+        self.assertEqual(response.json()['message'], 'Insufficient balance. Available: 0.00 USD')
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('0.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('0.00'))
+        self.assertFalse(Transaction.objects.filter(status='SUCCESS').exists())
+        self.assertEqual(Transaction.objects.count(), 0)
+
+    def test_zero_negative_and_malformed_amounts_are_rejected(self):
+        for index, amount in enumerate(('', '0', '0.00', '-1.00', 'NaN', 'Infinity', 'invalid')):
+            with self.subTest(amount=amount):
+                response = self.post_send(amount, f'invalid-amount-{index}')
+                self.assertEqual(response.status_code, 400, response.json())
+
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('0.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('0.00'))
+        self.assertEqual(Transaction.objects.count(), 0)
+
+    def test_successful_transfer_preserves_decimal_amount_and_is_idempotent(self):
+        self.sender_wallet.balance = Decimal('20.00')
+        self.sender_wallet.save(update_fields=['balance'])
+
+        first = self.post_send('12.34', 'successful-send')
+        second = self.post_send('12.34', 'successful-send')
+
+        self.assertEqual(first.status_code, 201, first.json())
+        self.assertEqual(second.status_code, 201, second.json())
+        self.assertEqual(first.json()['data']['reference'], second.json()['data']['reference'])
+        self.assertEqual(first.json()['data']['transaction']['amount'], '12.34')
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('7.66'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('12.34'))
+        self.assertEqual(Transaction.objects.count(), 1)
+
+    def test_invalid_pin_does_not_create_transaction_or_change_balances(self):
+        response = self.post_send('12.34', 'invalid-pin-send', pin='9999')
+
+        self.assertEqual(response.status_code, 400, response.json())
+        self.assertEqual(response.json()['code'], 'INVALID_PIN')
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('0.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('0.00'))
+        self.assertEqual(Transaction.objects.count(), 0)
+
+    def test_insufficient_balance_retry_reuses_key_without_duplicate_transaction(self):
+        rejected = self.post_send('12.34', 'retry-after-balance')
+        self.assertEqual(rejected.status_code, 400, rejected.json())
+        self.assertEqual(Transaction.objects.count(), 0)
+
+        self.sender_wallet.balance = Decimal('20.00')
+        self.sender_wallet.save(update_fields=['balance'])
+        retried = self.post_send('12.34', 'retry-after-balance')
+
+        self.assertEqual(retried.status_code, 201, retried.json())
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('7.66'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('12.34'))
+        self.assertEqual(Transaction.objects.count(), 1)
+
+    def test_cancel_before_dispatch_creates_tombstone_that_blocks_late_transfer(self):
+        cancelled = self.reconcile_send('cancel-before-dispatch')
+
+        self.assertEqual(cancelled.status_code, 200, cancelled.json())
+        self.assertEqual(cancelled.json()['data']['status'], 'cancelled')
+        repeated_reconciliation = self.reconcile_send('cancel-before-dispatch')
+        self.assertEqual(repeated_reconciliation.status_code, 200, repeated_reconciliation.json())
+        self.assertEqual(repeated_reconciliation.json()['data']['status'], 'cancelled')
+
+        late_request = self.post_send('99.99', 'cancel-before-dispatch')
+        self.assertEqual(late_request.status_code, 409, late_request.json())
+        self.assertEqual(late_request.json()['code'], 'OPERATION_CANCELLED')
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('0.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('0.00'))
+        self.assertEqual(Transaction.objects.count(), 0)
+
+    def test_cancellation_requires_an_idempotency_key(self):
+        response = self.client.post('/api/send/cancel/', {}, format='json')
+
+        self.assertEqual(response.status_code, 400, response.json())
+        self.assertEqual(response.json()['code'], 'INVALID_IDEMPOTENCY_KEY')
+        self.assertEqual(IdempotencyRecord.objects.count(), 0)
+
+    def test_unresolvable_record_is_not_marked_cancelled(self):
+        record = IdempotencyRecord.objects.create(
+            user=self.sender,
+            operation='send_money',
+            key='unknown-status-key',
+            request_hash=request_hash(
+                'send_money',
+                {
+                    'receiver_id': self.receiver.id,
+                    'amount': '12.34',
+                    'currency': 'USD',
+                },
+            ),
+            response_data={'reference': 'TXN-MISSING'},
+        )
+
+        response = self.reconcile_send('unknown-status-key')
+
+        self.assertEqual(response.status_code, 409, response.json())
+        self.assertEqual(response.json()['code'], 'OPERATION_STATUS_UNKNOWN')
+        record.refresh_from_db()
+        self.assertIsNone(record.cancelled_at)
+
+        retry = self.post_send('12.34', 'unknown-status-key')
+        self.assertEqual(retry.status_code, 409, retry.json())
+        self.assertEqual(retry.json()['code'], 'OPERATION_STATUS_UNKNOWN')
+        self.assertEqual(Transaction.objects.count(), 0)
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('0.00'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('0.00'))
+
+    def test_cancellation_reconciliation_reports_completed_transfer_without_reversing_it(self):
+        self.sender_wallet.balance = Decimal('20.00')
+        self.sender_wallet.save(update_fields=['balance'])
+        sent = self.post_send('12.34', 'completed-before-cancel')
+        self.assertEqual(sent.status_code, 201, sent.json())
+
+        reconciled = self.reconcile_send('completed-before-cancel')
+        repeated_reconciliation = self.reconcile_send('completed-before-cancel')
+
+        self.assertEqual(reconciled.status_code, 200, reconciled.json())
+        self.assertEqual(reconciled.json()['data']['status'], 'completed')
+        self.assertEqual(repeated_reconciliation.status_code, 200, repeated_reconciliation.json())
+        self.assertEqual(repeated_reconciliation.json()['data']['status'], 'completed')
+        self.assertEqual(
+            reconciled.json()['data']['reference'],
+            sent.json()['data']['reference'],
+        )
+        self.assertIsNone(
+            IdempotencyRecord.objects.get(
+                user=self.sender,
+                operation='send_money',
+                key='completed-before-cancel',
+            ).cancelled_at
+        )
+        self.sender_wallet.refresh_from_db()
+        self.receiver_wallet.refresh_from_db()
+        self.assertEqual(self.sender_wallet.balance, Decimal('7.66'))
+        self.assertEqual(self.receiver_wallet.balance, Decimal('12.34'))
+        self.assertEqual(Transaction.objects.count(), 1)
+
+    def test_cancellation_status_is_scoped_to_authenticated_owner(self):
+        self.sender_wallet.balance = Decimal('20.00')
+        self.sender_wallet.save(update_fields=['balance'])
+        sent = self.post_send('12.34', 'owner-scoped-cancel')
+        self.assertEqual(sent.status_code, 201, sent.json())
+
+        other = User.objects.create_user(
+            phone_number='+263770000303',
+            password='TestPass123!',
+            full_name='Other Transfer User',
+        )
+        other_client = APIClient()
+        other_client.force_authenticate(user=other)
+        other_cancel = self.reconcile_send('owner-scoped-cancel', client=other_client)
+        self.assertEqual(other_cancel.status_code, 200, other_cancel.json())
+        self.assertEqual(other_cancel.json()['data']['status'], 'cancelled')
+
+        owner_status = self.reconcile_send('owner-scoped-cancel')
+        self.assertEqual(owner_status.status_code, 200, owner_status.json())
+        self.assertEqual(owner_status.json()['data']['status'], 'completed')
+        self.assertEqual(owner_status.json()['data']['reference'], sent.json()['data']['reference'])
 
 
 class ProcessTransactionIntegrityTests(TestCase):

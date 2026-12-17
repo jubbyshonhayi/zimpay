@@ -15,6 +15,7 @@ function Withdraw() {
   const [linkedAccounts, setLinkedAccounts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinError, setPinError] = useState('');
@@ -51,6 +52,7 @@ function Withdraw() {
     event.preventDefault();
     setError('');
     setSuccess('');
+    setNotice('');
     if (idempotency.canStartNew) {
       setError('Start a new operation after correcting the rejected withdrawal.');
       return;
@@ -101,8 +103,18 @@ function Withdraw() {
       };
       const idempotencyKey = await idempotency.begin(payload);
       const response = await withdrawMoney(payload, idempotencyKey);
-      const reference = response.data.data?.reference || response.data?.reference || 'Withdrawal completed';
-      setSuccess(`Withdrawal successful! Reference: ${reference}`);
+      const data = response.data?.data || response.data;
+      const transaction = data?.transaction;
+      const reference = data?.reference || transaction?.reference || 'completed';
+      if (transaction?.external_funds_moved !== true) {
+        setNotice(
+          transaction?.simulation && transaction.external_funds_moved === false
+            ? `Development simulation recorded in the ZimPay ledger only. No external funds moved. Reference: ${reference}`
+            : `The request was recorded, but external settlement is not confirmed. Check your linked account before relying on it. Reference: ${reference}`
+        );
+      } else {
+        setSuccess(`Withdrawal successful. Reference: ${reference}`);
+      }
       idempotency.complete(idempotencyKey);
       setAmount('');
       setLinkedAccountId('');
@@ -118,15 +130,17 @@ function Withdraw() {
   };
 
   return (
-    <section className="page-card">
+    <section className="page-card wallet-action-page withdrawal-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Remove Money</p>
+          <p className="eyebrow">Withdraw money</p>
           <h1>Withdraw from your wallet</h1>
+          <p className="page-description">Choose the wallet currency and destination account. A PIN is required to authorize your withdrawal.</p>
         </div>
       </div>
 
       {success && <Alert type="success">{success}</Alert>}
+      {notice && <Alert type="warning" autoDismiss={false}>{notice}</Alert>}
       {error && <Alert type="error" autoDismiss={false}>{error}</Alert>}
       <PendingOperationNotice
         needsResume={idempotency.needsResume}
@@ -135,14 +149,18 @@ function Withdraw() {
         onResume={idempotency.resume}
         onStartNew={idempotency.startNew}
       />
+      <Alert type="warning" autoDismiss={false}>
+        In development, linked-account withdrawals are simulations: the ZimPay ledger may update, but no external funds move.
+      </Alert>
 
       {/* Currency Selector */}
       <div className="currency-selector">
-        <label>Select currency:</label>
-        <div className="currency-buttons">
+        <span className="currency-selector-label" id="withdraw-currency-label">Withdraw from</span>
+        <div className="currency-buttons" role="group" aria-labelledby="withdraw-currency-label">
           <button
             type="button"
             className={`currency-btn ${currency === 'USD' ? 'active' : ''}`}
+            aria-pressed={currency === 'USD'}
             onClick={() => setCurrency('USD')}
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
@@ -151,6 +169,7 @@ function Withdraw() {
           <button
             type="button"
             className={`currency-btn ${currency === 'ZWL' ? 'active' : ''}`}
+            aria-pressed={currency === 'ZWL'}
             onClick={() => setCurrency('ZWL')}
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           >
@@ -175,7 +194,7 @@ function Withdraw() {
             ))}
           </select>
           {filteredAccounts.length === 0 && (
-            <small style={{ color: '#ffc107' }}>
+            <small className="field-warning">
               No linked accounts for {currency}.{' '}
               <Link to="/linked-accounts">Link an account</Link>
             </small>
@@ -190,8 +209,9 @@ function Withdraw() {
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             step="0.01"
-            min="0"
+            min="0.01"
             max={currentWallet?.balance || 9999999}
+            required
             disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
           />
           {currentWallet && (
@@ -209,10 +229,9 @@ function Withdraw() {
       </form>
 
       <div className="info-box">
-        <h3>How Withdrawals Work</h3>
+        <h3>Before you withdraw</h3>
         <p>
-          Select a linked {currency} account and enter the amount to remove from your Zim Pay wallet.
-          The money will be sent to your linked account.
+          Select a linked {currency} account. In development, withdrawals are ledger simulations and do not send external funds.
         </p>
       </div>
 

@@ -8,7 +8,7 @@ function ProtectedRoute({ children }) {
   if (loading) {
     return (
       <section className="page-card">
-        <div className="loader">Verifying your session…</div>
+        <div className="loader" role="status">Verifying your session…</div>
       </section>
     ); 
   }

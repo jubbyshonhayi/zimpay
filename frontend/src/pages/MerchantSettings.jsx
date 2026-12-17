@@ -114,12 +114,13 @@ function MerchantSettings() {
   }
 
   return (
-    <section className="page-card">
+    <section className="page-card merchant-settings-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Merchant Settings</p>
+          <p className="eyebrow">Business settings</p>
           <h1>{merchant?.business_name || 'Merchant'}</h1>
           {merchant?.merchant_id && <p className="page-description">Merchant ID {merchant.merchant_id}</p>}
+          <p className="page-description">Manage your business profile, payment availability and customer-facing QR code.</p>
         </div>
       </div>
 
@@ -128,23 +129,34 @@ function MerchantSettings() {
       {merchant && (
         <div className="merchant-card">
           <h3>Business profile</h3>
-          <div className="form-group">
-            <label className="form-label" htmlFor="merchant-business-name">Business name</label>
-            <input
-              id="merchant-business-name"
-              className="form-input"
-              value={businessName}
-              onChange={(event) => setBusinessName(event.target.value)}
-            />
-          </div>
-          <div className="settings-actions">
-            <button className="primary-button" type="button" onClick={handleSave} disabled={saving}>
-              {saving ? 'Saving...' : 'Save'}
-            </button>
-            <button className="secondary-button" type="button" onClick={handleStatusToggle} disabled={saving}>
-              {merchant.is_active ? 'Pause Payments' : 'Activate Business'}
-            </button>
-          </div>
+          <form
+            className="merchant-profile-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleSave();
+            }}
+          >
+            <div className="form-group">
+              <label className="form-label" htmlFor="merchant-business-name">Business name</label>
+              <input
+                id="merchant-business-name"
+                className="form-input"
+                value={businessName}
+                onChange={(event) => setBusinessName(event.target.value)}
+                maxLength={120}
+                required
+                disabled={saving}
+              />
+            </div>
+            <div className="settings-actions">
+              <button className="primary-button" type="submit" disabled={saving || !businessName.trim()}>
+                {saving ? 'Saving...' : 'Save'}
+              </button>
+              <button className="secondary-button" type="button" onClick={handleStatusToggle} disabled={saving}>
+                {merchant.is_active ? 'Pause incoming payments' : 'Activate business'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

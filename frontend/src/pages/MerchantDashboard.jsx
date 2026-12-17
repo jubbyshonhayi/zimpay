@@ -163,6 +163,7 @@ function MerchantDashboard() {
           <span className={`status-pill ${merchant.is_active ? 'status-success' : 'status-pending'}`}>
             {merchant.is_active ? 'Active' : 'Payments paused'}
           </span>
+          <Link className="secondary-button small" to="/merchant/settings">Business settings</Link>
           <button className="secondary-button" type="button" onClick={fetchData} disabled={loading}>
             {loading ? 'Refreshing...' : 'Refresh'}
           </button>
@@ -318,7 +319,7 @@ function MerchantDashboard() {
         {transactionsError && (
           <Alert type="error" onDismiss={() => setTransactionsError('')}>{transactionsError}</Alert>
         )}
-        {loading && <div className="loader">Refreshing recent transactions...</div>}
+        {loading && <div className="loader" role="status">Refreshing recent transactions...</div>}
         {!loading && !transactionsError && transactions.length === 0 ? (
           <div className="empty-state">
             <p>No merchant transactions yet. Payments, transfers and wallet activity will appear here.</p>

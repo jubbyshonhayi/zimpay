@@ -42,7 +42,7 @@ function BecomeMerchant() {
   };
 
   return (
-    <section className="page-card">
+    <section className="page-card merchant-onboarding-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">Business</p>

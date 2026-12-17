@@ -176,21 +176,21 @@ function QRCodePage() {
 
   if (loading) {
     return (
-      <section className="page-card">
+      <section className="page-card receive-page">
         <div className="page-header">
           <div>
             <p className="eyebrow">Receive money</p>
             <h1>My QR code</h1>
           </div>
         </div>
-        <div className="loader">Loading your QR code…</div>
+        <div className="loader" role="status">Loading your QR code…</div>
       </section>
     );
   }
 
   if (error) {
     return (
-      <section className="page-card">
+      <section className="page-card receive-page">
         <div className="page-header">
           <div>
             <p className="eyebrow">Receive money</p>
@@ -204,7 +204,7 @@ function QRCodePage() {
 
   if (!qrValue) {
     return (
-      <section className="page-card">
+      <section className="page-card receive-page">
         <div className="page-header">
           <div>
             <p className="eyebrow">Receive money</p>
@@ -217,17 +217,18 @@ function QRCodePage() {
   }
 
   return (
-    <section className="page-card">
+    <section className="page-card receive-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">Receive money</p>
           <h1>My QR code</h1>
+          <p className="page-description">Let another Zim Pay user scan this code to send money to your personal wallet.</p>
         </div>
       </div>
 
       <div className="qr-card" ref={qrRef}>
-        <div className="qr-title">Let others scan this code to send you money instantly</div>
-        <div className="qr-box">
+        <h2 className="qr-title">Your personal payment code</h2>
+        <div className="qr-box" role="img" aria-label={`Personal payment QR code for ${displayName}`}>
           <QRComponent value={qrValue} size={260} bgColor="#ffffff" fgColor="#000000" />
         </div>
         <div className="qr-details">
@@ -238,13 +239,14 @@ function QRCodePage() {
         </div>
       </div>
 
-      <button className="primary-button" type="button" onClick={handleDownload}>
-        Download QR as PNG
-      </button>
-
-      <button className="secondary-button" type="button" onClick={handleShare}>
-        Share QR Code
-      </button>
+      <div className="qr-actions">
+        <button className="primary-button" type="button" onClick={handleDownload}>
+          Download QR
+        </button>
+        <button className="secondary-button" type="button" onClick={handleShare}>
+          Share QR
+        </button>
+      </div>
 
       {shareMessage && <Alert type="success">{shareMessage}</Alert>}
 

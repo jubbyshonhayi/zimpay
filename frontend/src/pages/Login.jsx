@@ -48,49 +48,63 @@ function Login() {
   };
 
   return (
-    <section className="page-card auth-card">
-      <div className="page-header">
-        <div>
-          <p className="eyebrow">Welcome</p>
-          <h1>Login to Zim Pay</h1>
+    <div className="auth-layout">
+      <aside className="auth-intro">
+        <p className="eyebrow">Everyday money, made clear</p>
+        <h2>Your wallet, ready when you are.</h2>
+        <p>Manage your balances and move money with a clear record of every transaction.</p>
+        <ul>
+          <li>USD and ZWL wallets in one place</li>
+          <li>Secure confirmation for money movement</li>
+          <li>Personal and business accounts kept distinct</li>
+        </ul>
+      </aside>
+      <section className="page-card auth-card">
+        <div className="page-header">
+          <div>
+            <p className="eyebrow">Welcome back</p>
+            <h1>Login to Zim Pay</h1>
+            <p className="page-description">Sign in with the phone number on your account.</p>
+          </div>
         </div>
-      </div>
 
-      {error && <Alert type="error" autoDismiss={!validationError}>{error}</Alert>}
+        {error && <Alert type="error" autoDismiss={!validationError}>{error}</Alert>}
 
-      <form className="form-grid" onSubmit={handleSubmit}>
-        <label className="form-field">
-          <span>Phone number</span>
-          <input
-            type="text"
-            placeholder="+263 77 123 4567"
-            value={phoneNumber}
-            onChange={(event) => updateField(setPhoneNumber)(event.target.value)}
-            disabled={loading}
-          />
-        </label>
+        <form className="form-grid" onSubmit={handleSubmit}>
+          <label className="form-field">
+            <span>Phone number</span>
+            <input
+              type="tel"
+              autoComplete="tel"
+              placeholder="+263 77 123 4567"
+              value={phoneNumber}
+              onChange={(event) => updateField(setPhoneNumber)(event.target.value)}
+              disabled={loading}
+            />
+          </label>
 
+          <label className="form-field">
+            <span>Password</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              placeholder="Enter your password"
+              value={password}
+              onChange={(event) => updateField(setPassword)(event.target.value)}
+              disabled={loading}
+            />
+          </label>
 
-        <label className="form-field">
-          <span>Password</span>
-          <input
-            type="password"
-            placeholder="Enter your password"
-            value={password}
-            onChange={(event) => updateField(setPassword)(event.target.value)}
-            disabled={loading}
-          />
-        </label>
+          <button className="primary-button" type="submit" disabled={loading}>
+            {loading ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
 
-        <button className="primary-button" type="submit" disabled={loading}>
-          {loading ? 'Signing in…' : 'Sign in'}
-        </button>
-      </form>
-      
-      <div className="info-box">
-        <p>Use your phone number and password to securely access your Zim Pay wallet.</p>
-      </div>
-    </section>
+        <div className="info-box">
+          <p>Your sign-in details protect access to your wallet and transaction history.</p>
+        </div>
+      </section>
+    </div>
   );
 }
 

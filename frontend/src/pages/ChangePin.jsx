@@ -56,13 +56,13 @@ function ChangePin() {
   };
 
   return (
-    <section className="page-card">
+    <section className="page-card security-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">Security PIN</p>
           <h1>Change your PIN</h1>
           <p className="page-description">
-            Enter your current PIN, then choose a new 4-digit PIN.
+            Verify your current PIN, then enter and confirm your new 4-digit PIN.
           </p>
         </div>
       </div>
@@ -75,6 +75,7 @@ function ChangePin() {
           <input
             type="password"
             inputMode="numeric"
+            autoComplete="current-password"
             maxLength={4}
             value={oldPin}
             onChange={(event) => updatePin(setOldPin)(event.target.value)}
@@ -89,6 +90,7 @@ function ChangePin() {
           <input
             type="password"
             inputMode="numeric"
+            autoComplete="new-password"
             maxLength={4}
             value={newPin}
             onChange={(event) => updatePin(setNewPin)(event.target.value)}
@@ -103,6 +105,7 @@ function ChangePin() {
           <input
             type="password"
             inputMode="numeric"
+            autoComplete="new-password"
             maxLength={4}
             value={confirmNewPin}
             onChange={(event) => updatePin(setConfirmNewPin)(event.target.value)}

@@ -1,8 +1,10 @@
 import logging
 import math
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils.dateparse import parse_date
+from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -13,10 +15,14 @@ from .services import (
     withdraw_money,
     execute_idempotent,
     IdempotencyConflict,
+    IdempotencyOperationCancelled,
+    IdempotencyOperationUnresolved,
     IdempotencyKeyRequired,
     InvalidIdempotencyKey,
     ExternalProviderUnavailable,
     validate_idempotency_key,
+    lock_or_create_idempotency_record,
+    request_hash,
 )
 from .serializers import (
     TransactionSerializer,
@@ -142,6 +148,18 @@ class SendMoneyView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
                 code='INVALID_IDEMPOTENCY_KEY',
             )
+        except IdempotencyOperationCancelled as e:
+            return error_response(
+                message=str(e),
+                status=status.HTTP_409_CONFLICT,
+                code='OPERATION_CANCELLED',
+            )
+        except IdempotencyOperationUnresolved as e:
+            return error_response(
+                message=str(e),
+                status=status.HTTP_409_CONFLICT,
+                code='OPERATION_STATUS_UNKNOWN',
+            )
         except IdempotencyConflict as e:
             return error_response(
                 message=str(e),
@@ -163,6 +181,64 @@ class SendMoneyView(APIView):
                 message="Unable to complete transfer",
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+
+class CancelSendMoneyView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'transactions'
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        try:
+            key = validate_idempotency_key(request)
+        except (IdempotencyKeyRequired, InvalidIdempotencyKey) as exc:
+            return error_response(
+                message=str(exc),
+                status=status.HTTP_400_BAD_REQUEST,
+                code='INVALID_IDEMPOTENCY_KEY',
+            )
+
+        with transaction.atomic():
+            record = lock_or_create_idempotency_record(
+                user=request.user,
+                operation='send_money',
+                key=key,
+                payload_hash=request_hash('send_money', {'cancelled': True}),
+                cancelled_at=timezone.now(),
+            )
+            if record.transaction_id:
+                txn = record.transaction
+                operation_status = {
+                    'SUCCESS': 'completed',
+                    'FAILED': 'rejected',
+                }.get(txn.status, 'pending')
+                result = {
+                    'status': operation_status,
+                    'reference': txn.reference,
+                    'transaction': TransactionSerializer(
+                        txn,
+                        context={'request': request},
+                    ).data,
+                }
+            elif record.cancelled_at:
+                result = {'status': 'cancelled'}
+            elif record.response_data.get('reference'):
+                result = {'status': 'unknown'}
+            else:
+                record.cancelled_at = timezone.now()
+                record.save(update_fields=['cancelled_at'])
+                result = {'status': 'cancelled'}
+
+        if result['status'] == 'unknown':
+            return error_response(
+                message='Transfer status cannot be confirmed yet. The operation remains protected.',
+                status=status.HTTP_409_CONFLICT,
+                code='OPERATION_STATUS_UNKNOWN',
+            )
+        return success_response(
+            data=result,
+            message='Transfer status checked',
+        )
 
 
 class DepositMoneyView(APIView):

@@ -197,6 +197,11 @@ function Dashboard() {
                       </span>
                     )}
                   </div>
+                  {transaction.simulation && transaction.external_funds_moved === false && (
+                    <p className="transaction-simulation-note">
+                      Development simulation only — no external funds moved.
+                    </p>
+                  )}
                 </article>
               );
             })}
