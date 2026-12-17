@@ -135,7 +135,7 @@ function ScanQRCode() {
       </div>
 
       {scanError && (
-        <Alert type="error">
+        <Alert type="error" autoDismiss={false}>
           {scanError}
           {scanError.includes('Try again') && (
             <button className="link-button" onClick={handleRetry}>Retry</button>

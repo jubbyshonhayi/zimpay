@@ -263,8 +263,16 @@ function MerchantScanToPay() {
         </div>
       </div>
 
-      {scanError && <Alert type="error">{scanError}</Alert>}
-      {error && <Alert type="error">{error}</Alert>}
+      {scanError && (
+        <Alert type="error" autoDismiss={false} onDismiss={() => setScanError('')}>
+          {scanError}
+        </Alert>
+      )}
+      {error && (
+        <Alert type="error" autoDismiss={false} onDismiss={() => setError('')}>
+          {error}
+        </Alert>
+      )}
       {success && <Alert type="success">{success}</Alert>}
       <PendingOperationNotice
         needsResume={idempotency.needsResume}
@@ -314,7 +322,9 @@ function MerchantScanToPay() {
               <>
                 <p>Merchant ID {scanResult.merchantId}</p>
                 {scanResult.isActive === false && (
-                  <Alert type="warning">This business has paused incoming payments.</Alert>
+                  <Alert type="warning" autoDismiss={false}>
+                    This business has paused incoming payments.
+                  </Alert>
                 )}
               </>
             ) : (
@@ -379,6 +389,7 @@ function MerchantScanToPay() {
           setPendingPayload(null);
           setPinError('');
         }}
+        onErrorClear={() => setPinError('')}
         error={pinError}
         loading={pinLoading}
       />

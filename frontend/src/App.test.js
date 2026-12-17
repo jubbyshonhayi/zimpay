@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { Link, MemoryRouter } from 'react-router-dom';
+import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -11,10 +12,22 @@ const apiModuleId = '\0zim-pay-test-api';
 const apiModule = `
 const record = (name, value, ...args) => {
   globalThis.__zimPayApiCalls.push({ name, args });
+  const failure = globalThis.__zimPayApiFailures?.[name];
+  if (failure) return Promise.reject(new Error(failure));
+  if (Object.prototype.hasOwnProperty.call(globalThis.__zimPayApiResponses || {}, name)) {
+    return Promise.resolve(globalThis.__zimPayApiResponses[name]);
+  }
   return Promise.resolve(value);
+};
+const user = { full_name: 'Test User', display_name: 'Test User', phone_number: '+263771234567', pin_set: true };
+const wallets = {
+  usd_wallet: { balance: '100.00' },
+  zwl_wallet: { balance: '100.00' },
 };
 const merchant = {
   merchant_id: 'M123',
+  business_name: 'Test Shop',
+  is_active: true,
   wallets: [
     { currency: 'USD', balance: '100.00' },
     { currency: 'ZWL', balance: '100.00' },
@@ -38,9 +51,29 @@ const success = {
   },
 };
 
-export const authLogin = () => record('authLogin', {});
-export const authRegister = () => record('authRegister', {});
-export const fetchCurrentUser = () => record('fetchCurrentUser', {});
+export const authLogin = () => record('authLogin', {
+  data: { success: true, data: { token: 'test-token', user } },
+});
+export const authRegister = () => record('authRegister', {
+  data: { success: true, data: { token: 'test-token', user } },
+});
+export const fetchCurrentUser = () => record('fetchCurrentUser', { data: { data: { user } } });
+export const getUserWallets = () => record('getUserWallets', { data: { data: wallets } });
+export const getTransactions = () => record('getTransactions', { data: { data: [] } });
+export const lookupUser = () => record('lookupUser', { data: { data: { user } } });
+export const sendMoney = (...args) => record('sendMoney', success, ...args);
+export const lookupMerchant = () => record('lookupMerchant', { data: { data: { merchant } } });
+export const payMerchant = (...args) => record('payMerchant', success, ...args);
+export const setTransactionPin = (...args) => record('setTransactionPin', { data: { success: true } }, ...args);
+export const changeTransactionPin = (...args) => record('changeTransactionPin', { data: { success: true } }, ...args);
+export const createLinkedAccount = (...args) => record('createLinkedAccount', { data: { success: true } }, ...args);
+export const deleteLinkedAccount = (...args) => record('deleteLinkedAccount', { data: { success: true } }, ...args);
+export const updateLinkedAccount = (...args) => record('updateLinkedAccount', { data: { success: true } }, ...args);
+export const getMerchantSettings = () => record('getMerchantSettings', { data: { data: merchant } });
+export const updateMerchant = (...args) => record('updateMerchant', {
+  data: { data: { ...merchant, ...(args[0] || {}) } },
+}, ...args);
+export const createMerchant = (...args) => record('createMerchant', { data: { success: true } }, ...args);
 export const getMyMerchant = () => record('getMyMerchant', { data: { data: merchant } });
 export const getLinkedAccounts = () => record('getLinkedAccounts', linkedAccounts);
 export const merchantDeposit = (...args) => record('merchantDeposit', success, ...args);
@@ -54,28 +87,34 @@ export const getMerchantTransactions = () => record('getMerchantTransactions', {
 let vite;
 let App;
 let AuthProvider;
+let NotificationProvider;
 let getMerchantActionDefinition;
 
 before(async () => {
   vite = await createServer({
-    plugins: [{
-      name: 'zim-pay-test-api',
-      enforce: 'pre',
-      resolveId(source) {
-        return source === '../services/api' || source.endsWith('/services/api')
-          ? apiModuleId
-          : null;
+    configFile: false,
+    plugins: [
+      react(),
+      {
+        name: 'zim-pay-test-api',
+        enforce: 'pre',
+        resolveId(source) {
+          return source === '../services/api' || source.endsWith('/services/api')
+            ? apiModuleId
+            : null;
+        },
+        load(id) {
+          return id === apiModuleId ? apiModule : null;
+        },
       },
-      load(id) {
-        return id === apiModuleId ? apiModule : null;
-      },
-    }],
-    server: { middlewareMode: true },
+    ],
+    server: { middlewareMode: true, hmr: false },
     appType: 'custom',
   });
 
   ({ default: App } = await vite.ssrLoadModule('/src/App.jsx'));
   ({ AuthProvider } = await vite.ssrLoadModule('/src/context/AuthContext.jsx'));
+  ({ NotificationProvider } = await vite.ssrLoadModule('/src/context/NotificationContext.jsx'));
   ({ getMerchantActionDefinition } = await vite.ssrLoadModule('/src/pages/MerchantMoneyAction.jsx'));
 });
 
@@ -110,9 +149,11 @@ async function mountApp(path, user) {
   });
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
-    value: { sessionStorage },
+    value: { sessionStorage, confirm: () => true },
   });
   globalThis.__zimPayApiCalls = [];
+  globalThis.__zimPayApiFailures = {};
+  globalThis.__zimPayApiResponses = {};
 
   let renderer;
   await act(async () => {
@@ -120,7 +161,11 @@ async function mountApp(path, user) {
       React.createElement(
         MemoryRouter,
         { initialEntries: [path] },
+      React.createElement(
+        NotificationProvider,
+        null,
         React.createElement(AuthProvider, null, React.createElement(App))
+      )
       )
     );
     await flushRender();
@@ -135,6 +180,8 @@ async function unmountApp(renderer) {
   delete globalThis.localStorage;
   delete globalThis.window;
   delete globalThis.__zimPayApiCalls;
+  delete globalThis.__zimPayApiFailures;
+  delete globalThis.__zimPayApiResponses;
 }
 
 function nodeText(node) {
@@ -145,6 +192,31 @@ function nodeText(node) {
 
 function headingText(renderer) {
   return renderer.root.findAllByType('h1').map(nodeText).join(' ');
+}
+
+function notificationText(renderer) {
+  const region = renderer.root.findAll((node) => node.props.role === 'region' && node.props['aria-label'] === 'Notifications')[0];
+  return region ? nodeText(region) : '';
+}
+
+async function clickButton(renderer, label) {
+  const button = renderer.root.findAllByType('button')
+    .find((node) => nodeText(node).trim() === label);
+  assert.ok(button, `Expected button "${label}"`);
+  await act(async () => button.props.onClick());
+}
+
+async function changeInput(input, value) {
+  await act(async () => input.props.onChange({
+    target: { value, name: input.props.name },
+  }));
+}
+
+function inlineAlertText(renderer) {
+  return renderer.root.findAll((node) => (
+    typeof node.props.className === 'string' &&
+    node.props.className.split(' ').includes('alert')
+  )).map(nodeText).join(' ');
 }
 
 const authenticatedUser = { full_name: 'Test User', pin_set: true };
@@ -208,6 +280,7 @@ test('all supported merchant actions retain their configuration and submit throu
       assert.equal(payload.transaction_pin, item.pin ? '1234' : undefined);
       assert.equal(typeof idempotencyKey, 'string');
       assert.ok(idempotencyKey.length > 0);
+      assert.match(inlineAlertText(renderer), new RegExp(definition.success));
     } finally {
       await unmountApp(renderer);
     }
@@ -270,6 +343,237 @@ test('valid static merchant routes and the explicit PIN setup route remain reach
   try {
     renderer = await mountApp('/set-pin', { full_name: 'Test User', pin_set: false });
     assert.match(headingText(renderer), /Set your 4-digit PIN/);
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('login and registration show global success feedback only after confirmed API success', async () => {
+  let renderer;
+  try {
+    renderer = await mountApp('/login', null);
+    const inputs = renderer.root.findAllByType('input');
+    await changeInput(inputs[0], '+263771234567');
+    await changeInput(inputs[1], 'Password123!');
+    globalThis.__zimPayApiFailures.authLogin = 'Sign-in failed';
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    assert.match(inlineAlertText(renderer), /Sign-in failed/);
+    assert.doesNotMatch(notificationText(renderer), /Welcome back/);
+  } finally {
+    await unmountApp(renderer);
+  }
+
+  try {
+    renderer = await mountApp('/login', null);
+    const inputs = renderer.root.findAllByType('input');
+    await changeInput(inputs[0], '+263771234567');
+    await changeInput(inputs[1], 'Password123!');
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    assert.match(headingText(renderer), /Welcome, Test User/);
+    assert.match(notificationText(renderer), /Welcome back\. You are signed in\./);
+  } finally {
+    await unmountApp(renderer);
+  }
+
+  try {
+    renderer = await mountApp('/register', null);
+    const values = {
+      fullName: 'Test User',
+      phoneNumber: '+263771234567',
+      password: 'Password123!',
+      confirmPassword: 'Password123!',
+    };
+    for (const [name, value] of Object.entries(values)) {
+      const input = renderer.root.findAllByType('input').find((node) => node.props.name === name);
+      await changeInput(input, value);
+    }
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    assert.match(headingText(renderer), /Welcome, Test User/, `Registration result: ${inlineAlertText(renderer)}; calls: ${JSON.stringify(globalThis.__zimPayApiCalls)}`);
+    assert.match(notificationText(renderer), /Account created successfully/);
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('logout confirmation remains visible on the login route', async () => {
+  let renderer;
+  try {
+    renderer = await mountApp('/dashboard', authenticatedUser);
+    await clickButton(renderer, 'Logout');
+    assert.match(headingText(renderer), /Login to Zim Pay/);
+    assert.match(notificationText(renderer), /You have been signed out/);
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('editing a login field clears its obsolete client-validation message', async () => {
+  let renderer;
+  try {
+    renderer = await mountApp('/login', null);
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+    });
+    assert.match(inlineAlertText(renderer), /Phone number and password are required/);
+    await changeInput(renderer.root.findAllByType('input')[0], '+263771234567');
+    assert.doesNotMatch(inlineAlertText(renderer), /Phone number and password are required/);
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('PIN setup and PIN changes show confirmation only after successful API responses', async () => {
+  let renderer;
+  try {
+    renderer = await mountApp('/set-pin', { full_name: 'Test User', pin_set: false });
+    const inputs = renderer.root.findAllByType('input');
+    await changeInput(inputs[0], '1234');
+    await changeInput(inputs[1], '1234');
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    assert.match(inlineAlertText(renderer), /Your PIN was set successfully/);
+    assert.equal(globalThis.__zimPayApiCalls.filter(({ name }) => name === 'setTransactionPin').length, 1);
+  } finally {
+    await unmountApp(renderer);
+  }
+
+  try {
+    renderer = await mountApp('/change-pin', authenticatedUser);
+    const inputs = renderer.root.findAllByType('input');
+    await changeInput(inputs[0], '1234');
+    await changeInput(inputs[1], '5678');
+    await changeInput(inputs[2], '5678');
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    assert.match(notificationText(renderer), /Your PIN has been updated/);
+    assert.equal(globalThis.__zimPayApiCalls.filter(({ name }) => name === 'changeTransactionPin').length, 1);
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('personal transfers and merchant payments confirm only completed API operations', async () => {
+  let renderer;
+  try {
+    renderer = await mountApp('/send', authenticatedUser);
+    const inputs = renderer.root.findAllByType('input');
+    await changeInput(inputs.find((node) => node.props.type === 'text'), '+263771234567');
+    await changeInput(inputs.find((node) => node.props.type === 'number'), '10');
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    const pinInput = renderer.root.findAllByType('input').find((node) => node.props.type === 'password');
+    await changeInput(pinInput, '1234');
+    await clickButton(renderer, 'Confirm PIN');
+    await act(async () => flushRender());
+    assert.match(inlineAlertText(renderer), /payment sent successfully/);
+    assert.equal(globalThis.__zimPayApiCalls.filter(({ name }) => name === 'sendMoney').length, 1);
+  } finally {
+    await unmountApp(renderer);
+  }
+
+  try {
+    renderer = await mountApp('/send', authenticatedUser);
+    const inputs = renderer.root.findAllByType('input');
+    await changeInput(inputs.find((node) => node.props.type === 'text'), '+263771234567');
+    await changeInput(inputs.find((node) => node.props.type === 'number'), '10');
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    const pinInput = renderer.root.findAllByType('input').find((node) => node.props.type === 'password');
+    await changeInput(pinInput, '1234');
+    globalThis.__zimPayApiFailures.sendMoney = 'Transfer could not be completed';
+    await clickButton(renderer, 'Confirm PIN');
+    await act(async () => flushRender());
+    assert.match(inlineAlertText(renderer), /Transfer could not be completed/);
+    assert.doesNotMatch(inlineAlertText(renderer), /payment sent successfully/);
+  } finally {
+    await unmountApp(renderer);
+  }
+
+  try {
+    renderer = await mountApp('/pay-merchant', authenticatedUser);
+    const merchantInput = renderer.root.findAllByType('input')
+      .find((node) => node.props.name === 'merchant_id');
+    const amountInput = renderer.root.findAllByType('input')
+      .find((node) => node.props.name === 'amount');
+    assert.ok(merchantInput, `Pay merchant page did not render merchant ID input: ${headingText(renderer)}`);
+    assert.ok(amountInput, `Pay merchant page did not render amount input: ${headingText(renderer)}`);
+    await changeInput(merchantInput, 'M123');
+    await changeInput(amountInput, '10');
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    const pinInput = renderer.root.findAllByType('input').find((node) => node.props.type === 'password');
+    await changeInput(pinInput, '1234');
+    await clickButton(renderer, 'Confirm PIN');
+    await act(async () => flushRender());
+    assert.match(inlineAlertText(renderer), /Payment successful/);
+    assert.equal(globalThis.__zimPayApiCalls.filter(({ name }) => name === 'payMerchant').length, 1);
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('linked-account and merchant settings actions surface global confirmations', async () => {
+  let renderer;
+  try {
+    renderer = await mountApp('/linked-accounts', authenticatedUser);
+    const nameInput = renderer.root.findAllByType('input').find((node) => node.props.name === 'accountName');
+    const identifierInput = renderer.root.findAllByType('input').find((node) => node.props.name === 'accountIdentifier');
+    await changeInput(nameInput, 'My account');
+    await changeInput(identifierInput, '+263771234567');
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+      await flushRender();
+    });
+    assert.match(notificationText(renderer), /ECOCASH account linked successfully/, `Linked account result: ${inlineAlertText(renderer)}; calls: ${JSON.stringify(globalThis.__zimPayApiCalls)}`);
+    assert.equal(globalThis.__zimPayApiCalls.filter(({ name }) => name === 'createLinkedAccount').length, 1);
+  } finally {
+    await unmountApp(renderer);
+  }
+
+  try {
+    renderer = await mountApp('/linked-accounts', authenticatedUser);
+    await clickButton(renderer, 'Unlink');
+    await act(async () => flushRender());
+    assert.match(notificationText(renderer), /Account unlinked successfully/);
+    assert.equal(globalThis.__zimPayApiCalls.filter(({ name }) => name === 'deleteLinkedAccount').length, 1);
+  } finally {
+    await unmountApp(renderer);
+  }
+
+  try {
+    renderer = await mountApp('/merchant/settings', authenticatedUser);
+    await flushRender();
+    const businessName = renderer.root.findByProps({ id: 'merchant-business-name' });
+    await changeInput(businessName, 'Updated Shop');
+    await clickButton(renderer, 'Save');
+    await act(async () => flushRender());
+    assert.match(notificationText(renderer), /Merchant settings saved/);
+    await clickButton(renderer, 'Pause Payments');
+    await act(async () => flushRender());
+    assert.match(notificationText(renderer), /Incoming payments are paused/);
+    await clickButton(renderer, 'Activate Business');
+    await act(async () => flushRender());
+    assert.match(notificationText(renderer), /Incoming payments are active/);
+    assert.equal(globalThis.__zimPayApiCalls.filter(({ name }) => name === 'updateMerchant').length, 3);
   } finally {
     await unmountApp(renderer);
   }

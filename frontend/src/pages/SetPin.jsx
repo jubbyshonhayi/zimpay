@@ -12,19 +12,31 @@ function SetPin() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [validationError, setValidationError] = useState(false);
+
+  const updatePin = (setter) => (value) => {
+    setter(value.replace(/[^0-9]/g, ''));
+    if (validationError) {
+      setError('');
+      setValidationError(false);
+    }
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
     setSuccess('');
+    setValidationError(false);
 
     if (pin.length !== 4 || confirmPin.length !== 4) {
       setError('Enter a 4-digit PIN and confirm it.');
+      setValidationError(true);
       return;
     }
 
     if (pin !== confirmPin) {
       setError('PIN entries do not match.');
+      setValidationError(true);
       return;
     }
 
@@ -33,7 +45,6 @@ function SetPin() {
       await setTransactionPin({ pin, confirm_pin: confirmPin });
       updateUser({ pin_set: true });
       setSuccess('Your PIN was set successfully.');
-      setTimeout(() => navigate('/dashboard'), 800);
     } catch (err) {
       setError(err.message || 'Unable to set PIN.');
     } finally {
@@ -53,8 +64,16 @@ function SetPin() {
         </div>
       </div>
 
-      {success && <Alert type="success">{success}</Alert>}
-      {error && <Alert type="error">{error}</Alert>}
+      {success && (
+        <Alert
+          type="success"
+          onDismiss={() => navigate('/dashboard')}
+          dismissible={false}
+        >
+          {success}
+        </Alert>
+      )}
+      {error && <Alert type="error" autoDismiss={!validationError}>{error}</Alert>}
 
       <form className="form-grid" onSubmit={handleSubmit}>
         <label className="form-field">
@@ -64,7 +83,7 @@ function SetPin() {
             inputMode="numeric"
             maxLength={4}
             value={pin}
-            onChange={(event) => setPin(event.target.value.replace(/[^0-9]/g, ''))}
+            onChange={(event) => updatePin(setPin)(event.target.value)}
             placeholder="••••"
             disabled={loading}
             required
@@ -78,7 +97,7 @@ function SetPin() {
             inputMode="numeric"
             maxLength={4}
             value={confirmPin}
-            onChange={(event) => setConfirmPin(event.target.value.replace(/[^0-9]/g, ''))}
+            onChange={(event) => updatePin(setConfirmPin)(event.target.value)}
             placeholder="••••"
             disabled={loading}
             required

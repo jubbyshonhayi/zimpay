@@ -286,10 +286,14 @@ function SupportedMerchantMoneyAction({ action, actionDefinition }) {
       </div>
 
       {success && <Alert type="success">{success}</Alert>}
-      {notice && <Alert type="warning">{notice}</Alert>}
-      {error && <Alert type="error">{error}</Alert>}
+      {notice && (
+        <Alert type="warning" autoDismiss={false} onDismiss={() => setNotice('')}>
+          {notice}
+        </Alert>
+      )}
+      {error && <Alert type="error" autoDismiss={false}>{error}</Alert>}
       {needsLinkedAccount && (
-        <Alert type="warning">
+        <Alert type="warning" autoDismiss={false}>
           Linked-account deposits and withdrawals are not connected to an external provider.
           A development simulation may change your ZimPay wallet balance, but does not move money through the linked account.
         </Alert>
@@ -396,6 +400,7 @@ function SupportedMerchantMoneyAction({ action, actionDefinition }) {
           setPendingPayload(null);
           setPinError('');
         }}
+        onErrorClear={() => setPinError('')}
         error={pinError}
         loading={loading}
       />

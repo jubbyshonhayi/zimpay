@@ -7,13 +7,15 @@ import {
   updateLinkedAccount
 } from '../services/api';
 import Alert from '../components/Alert';
+import { useNotification } from '../context/NotificationContext';
 
 function LinkedAccounts() {
   const navigate = useNavigate();
+  const { notify } = useNotification();
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [validationError, setValidationError] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -49,15 +51,20 @@ function LinkedAccounts() {
       ...prev,
       [name]: value
     }));
+    if (validationError) {
+      setError('');
+      setValidationError(false);
+    }
   };
 
   const handleCreateAccount = async (e) => {
     e.preventDefault();
     setError('');
-    setSuccess('');
+    setValidationError(false);
 
     if (!formData.accountName.trim() || !formData.accountIdentifier.trim()) {
       setError('All fields are required');
+      setValidationError(true);
       return;
     }
 
@@ -71,7 +78,7 @@ function LinkedAccounts() {
         currency: formData.currency
       };
       await createLinkedAccount(payload);
-      setSuccess(`${formData.provider} account linked successfully!`);
+      notify(`${formData.provider} account linked successfully.`, { type: 'success' });
       setFormData({
         provider: 'ECOCASH',
         accountName: '',
@@ -90,7 +97,7 @@ function LinkedAccounts() {
     if (window.confirm('Are you sure you want to unlink this account?')) {
       try {
         await deleteLinkedAccount(accountId);
-        setSuccess('Account unlinked successfully');
+        notify('Account unlinked successfully.', { type: 'success' });
         await loadAccounts();
       } catch (err) {
         setError('Unable to unlink account');
@@ -107,8 +114,7 @@ function LinkedAccounts() {
         </div>
       </div>
 
-      {error && <Alert type="error">{error}</Alert>}
-      {success && <Alert type="success">{success}</Alert>}
+      {error && <Alert type="error" autoDismiss={!validationError}>{error}</Alert>}
 
       {/* Existing Accounts */}
       <div className="linked-accounts-list">

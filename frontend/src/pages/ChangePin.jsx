@@ -1,27 +1,39 @@
 import { useState } from 'react';
 import { changeTransactionPin } from '../services/api';
 import Alert from '../components/Alert';
+import { useNotification } from '../context/NotificationContext';
 
 function ChangePin() {
+  const { notify } = useNotification();
   const [oldPin, setOldPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmNewPin, setConfirmNewPin] = useState('');
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
+  const [validationError, setValidationError] = useState(false);
+
+  const updatePin = (setter) => (value) => {
+    setter(value.replace(/[^0-9]/g, ''));
+    if (validationError) {
+      setError('');
+      setValidationError(false);
+    }
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
-    setSuccess('');
+    setValidationError(false);
 
     if (oldPin.length !== 4 || newPin.length !== 4 || confirmNewPin.length !== 4) {
       setError('All PIN fields must be 4 digits.');
+      setValidationError(true);
       return;
     }
 
     if (newPin !== confirmNewPin) {
       setError('New PIN entries do not match.');
+      setValidationError(true);
       return;
     }
 
@@ -32,7 +44,7 @@ function ChangePin() {
         new_pin: newPin,
         confirm_new_pin: confirmNewPin
       });
-      setSuccess('Your PIN has been updated.');
+      notify('Your PIN has been updated.', { type: 'success' });
       setOldPin('');
       setNewPin('');
       setConfirmNewPin('');
@@ -55,8 +67,7 @@ function ChangePin() {
         </div>
       </div>
 
-      {success && <Alert type="success">{success}</Alert>}
-      {error && <Alert type="error">{error}</Alert>}
+      {error && <Alert type="error" autoDismiss={!validationError}>{error}</Alert>}
 
       <form className="form-grid" onSubmit={handleSubmit}>
         <label className="form-field">
@@ -66,7 +77,7 @@ function ChangePin() {
             inputMode="numeric"
             maxLength={4}
             value={oldPin}
-            onChange={(event) => setOldPin(event.target.value.replace(/[^0-9]/g, ''))}
+            onChange={(event) => updatePin(setOldPin)(event.target.value)}
             placeholder="••••"
             disabled={loading}
             required
@@ -80,7 +91,7 @@ function ChangePin() {
             inputMode="numeric"
             maxLength={4}
             value={newPin}
-            onChange={(event) => setNewPin(event.target.value.replace(/[^0-9]/g, ''))}
+            onChange={(event) => updatePin(setNewPin)(event.target.value)}
             placeholder="••••"
             disabled={loading}
             required
@@ -94,7 +105,7 @@ function ChangePin() {
             inputMode="numeric"
             maxLength={4}
             value={confirmNewPin}
-            onChange={(event) => setConfirmNewPin(event.target.value.replace(/[^0-9]/g, ''))}
+            onChange={(event) => updatePin(setConfirmNewPin)(event.target.value)}
             placeholder="••••"
             disabled={loading}
             required

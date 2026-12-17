@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Alert from '../components/Alert';
+import { useNotification } from '../context/NotificationContext';
 
 function Register() {
   const navigate = useNavigate();
   const { register } = useAuth();
+  const { notify } = useNotification();
 
   const [formData, setFormData] = useState({
     fullName: '',
@@ -15,6 +17,7 @@ function Register() {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [validationError, setValidationError] = useState(false);
   const [passwordStrength, setPasswordStrength] = useState(0);
 
   // Password validation criteria
@@ -46,6 +49,10 @@ function Register() {
     if (name === 'password') {
       updatePasswordStrength(value);
     }
+    if (validationError) {
+      setError('');
+      setValidationError(false);
+    }
   };
 
   const isPasswordValid = () => {
@@ -61,20 +68,24 @@ function Register() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
+    setValidationError(false);
 
     // Validation
     if (!formData.fullName.trim() || !formData.phoneNumber.trim() || !formData.password) {
       setError('All fields are required.');
+      setValidationError(true);
       return;
     }
 
     if (!isPasswordValid()) {
       setError('Password does not meet requirements.');
+      setValidationError(true);
       return;
     }
 
     if (formData.password !== formData.confirmPassword) {
       setError('Passwords do not match.');
+      setValidationError(true);
       return;
     }
 
@@ -87,6 +98,7 @@ function Register() {
         password: formData.password,
         confirm_password: formData.confirmPassword
       });
+      notify('Account created successfully.', { type: 'success' });
       navigate('/dashboard');
     } catch (err) {
       setError(err.message || 'Unable to create account.');
@@ -110,7 +122,7 @@ function Register() {
         </div>
       </div>
 
-      {error && <Alert type="error">{error}</Alert>}
+      {error && <Alert type="error" autoDismiss={!validationError}>{error}</Alert>}
 
       <form className="form-grid" onSubmit={handleSubmit}>
         <label className="form-field">

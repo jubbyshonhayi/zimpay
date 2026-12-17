@@ -1,13 +1,21 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-const durations = {
-  success: 3000,
-  info: 3500,
-  warning: 4500,
-  error: 5000,
-};
+export const ALERT_DURATIONS = Object.freeze({
+  success: 4000,
+  info: 5000,
+  warning: 6000,
+  error: 8000,
+});
 
-function Alert({ type = 'info', children, onDismiss }) {
+function Alert({
+  type = 'info',
+  children,
+  onDismiss,
+  duration,
+  autoDismiss = true,
+  dismissible = Boolean(onDismiss),
+}) {
+  const [visible, setVisible] = useState(true);
   const timerRef = useRef(null);
   const onDismissRef = useRef(onDismiss);
 
@@ -16,24 +24,42 @@ function Alert({ type = 'info', children, onDismiss }) {
   }, [onDismiss]);
 
   useEffect(() => {
-    if (typeof onDismissRef.current !== 'function') return undefined;
+    setVisible(true);
+    if (!autoDismiss) return undefined;
 
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-    }
-
-    timerRef.current = setTimeout(() => onDismissRef.current(), durations[type] || durations.info);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setVisible(false);
+      onDismissRef.current?.();
+    }, duration ?? ALERT_DURATIONS[type] ?? ALERT_DURATIONS.info);
     return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     };
-  }, [children, type]);
+  }, [autoDismiss, children, duration, type]);
+
+  const dismiss = () => {
+    clearTimeout(timerRef.current);
+    timerRef.current = null;
+    setVisible(false);
+    onDismissRef.current?.();
+  };
+
+  if (!visible) return null;
 
   return (
     <div className={`alert alert-${type}`} role={type === 'error' ? 'alert' : 'status'} aria-live={type === 'error' ? 'assertive' : 'polite'}>
-      {children}
+      <div className="alert-content">{children}</div>
+      {dismissible && (
+        <button
+          className="alert-dismiss"
+          type="button"
+          aria-label="Dismiss notification"
+          onClick={dismiss}
+        >
+          Dismiss
+        </button>
+      )}
     </div>
   );
 }

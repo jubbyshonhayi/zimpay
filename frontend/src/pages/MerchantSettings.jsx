@@ -3,13 +3,14 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getMerchantSettings, updateMerchant } from '../services/api';
 import Alert from '../components/Alert';
+import { useNotification } from '../context/NotificationContext';
 
 function MerchantSettings() {
+  const { notify } = useNotification();
   const navigate = useNavigate();
   const [merchant, setMerchant] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [shareSuccess, setShareSuccess] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -57,7 +58,7 @@ function MerchantSettings() {
         });
       } else {
         await navigator.clipboard.writeText(shareText);
-        setShareSuccess('Merchant info copied to clipboard.');
+        notify('Merchant info copied to clipboard.', { type: 'success' });
       }
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -80,7 +81,7 @@ function MerchantSettings() {
       const settings = response.data?.data || response.data;
       setMerchant(settings);
       setBusinessName(settings?.business_name || name);
-      setShareSuccess('Merchant settings saved.');
+      notify('Merchant settings saved.', { type: 'success' });
     } catch (err) {
       setError(err.message || 'Unable to save merchant settings.');
     } finally {
@@ -96,7 +97,7 @@ function MerchantSettings() {
       const response = await updateMerchant({ is_active: !merchant.is_active });
       const settings = response.data?.data || response.data;
       setMerchant(settings);
-      setShareSuccess(settings.is_active ? 'Payments activated.' : 'Payments paused.');
+      notify(settings.is_active ? 'Incoming payments are active.' : 'Incoming payments are paused.', { type: 'success' });
     } catch (err) {
       setError(err.message || 'Unable to update business status.');
     } finally {
@@ -122,8 +123,7 @@ function MerchantSettings() {
         </div>
       </div>
 
-      {error && <Alert type="error" onDismiss={() => setError('')}>{error}</Alert>}
-      {shareSuccess && <Alert type="success" onDismiss={() => setShareSuccess('')}>{shareSuccess}</Alert>}
+      {error && <Alert type="error" autoDismiss={false} onDismiss={() => setError('')}>{error}</Alert>}
 
       {merchant && (
         <div className="merchant-card">

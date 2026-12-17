@@ -3,9 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { createMerchant } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import Alert from '../components/Alert';
+import { useNotification } from '../context/NotificationContext';
 
 function BecomeMerchant() {
   const { updateUser } = useAuth();
+  const { notify } = useNotification();
   const navigate = useNavigate();
   const [formData, setFormData] = useState({
     business_name: '',
@@ -30,6 +32,7 @@ function BecomeMerchant() {
     try {
       await createMerchant(formData);
       updateUser({ is_merchant: true });
+      notify('Merchant profile created successfully.', { type: 'success' });
       navigate('/merchant-dashboard');
     } catch (err) {
       setError(err.message || 'Failed to create merchant profile');

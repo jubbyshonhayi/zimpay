@@ -7,7 +7,7 @@ function PendingOperationNotice({ needsResume, canStartNew, blockedOperation, on
 
   if (blockedOperation) {
     return (
-      <Alert type="error">
+      <Alert type="error" autoDismiss={false}>
         Resolve the pending {blockedOperation.replace(/[_-]/g, ' ')} operation before starting another financial operation.
       </Alert>
     );
@@ -16,7 +16,7 @@ function PendingOperationNotice({ needsResume, canStartNew, blockedOperation, on
   if (canStartNew) {
     return (
       <div>
-        <Alert type="error">
+        <Alert type="error" autoDismiss={false}>
           The previous request was rejected. Correct its details, then start a new operation to generate a fresh key.
         </Alert>
         <button type="button" className="secondary-button" onClick={onStartNew}>
@@ -28,7 +28,7 @@ function PendingOperationNotice({ needsResume, canStartNew, blockedOperation, on
 
   return (
     <div>
-      <Alert type="error">
+      <Alert type="error" autoDismiss={false}>
         A previous operation may still have completed. Re-enter the same details to retry it.
       </Alert>
       <button type="button" className="secondary-button" onClick={onResume}>

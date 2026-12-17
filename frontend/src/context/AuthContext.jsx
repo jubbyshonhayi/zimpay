@@ -1,11 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { authLogin, authRegister, fetchCurrentUser } from '../services/api';
+import { useNotification } from './NotificationContext';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const navigate = useNavigate();
+  const { notify } = useNotification();
 
   // Safe parsing function for localStorage values
   const safeParseJSON = (value) => {
@@ -175,7 +177,7 @@ export function AuthProvider({ children }) {
     setToken(null);
     setUser(null);
 
-    // Navigate to login
+    notify('You have been signed out.', { type: 'success' });
     navigate('/login');
   };
 

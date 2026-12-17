@@ -136,7 +136,7 @@ function SendMoney() {
       </div>
 
       {success && <Alert type="success">{success}</Alert>}
-      {error && <Alert type="error">{error}</Alert>}
+      {error && <Alert type="error" autoDismiss={false}>{error}</Alert>}
       <PendingOperationNotice
         needsResume={idempotency.needsResume}
         canStartNew={idempotency.canStartNew}
@@ -229,6 +229,7 @@ function SendMoney() {
           setPendingPayload(null);
           setPinError('');
         }}
+        onErrorClear={() => setPinError('')}
         error={pinError}
         loading={pinLoading}
       />

@@ -197,7 +197,7 @@ function QRCodePage() {
             <h1>My QR code</h1>
           </div>
         </div>
-        <Alert type="error">{error}</Alert>
+        <Alert type="error" autoDismiss={false}>{error}</Alert>
       </section>
     );
   }
@@ -211,7 +211,7 @@ function QRCodePage() {
             <h1>My QR code</h1>
           </div>
         </div>
-        <Alert type="error">No QR data available. Please refresh the page.</Alert>
+        <Alert type="error" autoDismiss={false}>No QR data available. Please refresh the page.</Alert>
       </section>
     );
   }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import Alert from './Alert';
 
-function PinModal({ visible, onSubmit, onClose, error, loading }) {
+function PinModal({ visible, onSubmit, onClose, onErrorClear, error, loading }) {
   const [pin, setPin] = useState('');
 
   const handleSubmit = () => {
@@ -27,13 +28,16 @@ function PinModal({ visible, onSubmit, onClose, error, loading }) {
             pattern="[0-9]*"
             maxLength={4}
             value={pin}
-            onChange={(event) => setPin(event.target.value.replace(/[^0-9]/g, ''))}
+            onChange={(event) => {
+              setPin(event.target.value.replace(/[^0-9]/g, ''));
+              if (error) onErrorClear?.();
+            }}
             placeholder="••••"
             autoFocus
           />
         </label>
 
-        {error && <div className="alert alert-error">{error}</div>}
+        {error && <Alert type="error" autoDismiss={false}>{error}</Alert>}
 
         <div className="modal-actions">
           <button type="button" className="secondary-button" onClick={onClose} disabled={loading}>

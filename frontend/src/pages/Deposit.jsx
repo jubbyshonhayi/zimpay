@@ -103,7 +103,7 @@ function Deposit() {
       </div>
 
       {success && <Alert type="success">{success}</Alert>}
-      {error && <Alert type="error">{error}</Alert>}
+      {error && <Alert type="error" autoDismiss={false}>{error}</Alert>}
       <PendingOperationNotice
         needsResume={idempotency.needsResume}
         canStartNew={idempotency.canStartNew}

@@ -204,7 +204,7 @@ function PayMerchant() {
         </div>
       </div>
 
-      {error && <Alert type="error">{error}</Alert>}
+      {error && <Alert type="error" autoDismiss={false}>{error}</Alert>}
       {success && <Alert type="success">{success}</Alert>}
       <PendingOperationNotice
         needsResume={idempotency.needsResume}
@@ -331,6 +331,7 @@ function PayMerchant() {
           setPendingPayload(null);
           setPinError('');
         }}
+        onErrorClear={() => setPinError('')}
         error={pinError}
         loading={pinLoading}
       />
