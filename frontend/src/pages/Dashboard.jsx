@@ -58,10 +58,15 @@ function Dashboard() {
         getTransactions({ limit: 5 }),
       ]);
       const walletData = walletsResponse.data?.data || walletsResponse.data || {};
-      const transactionData = transactionsResponse.data?.data || transactionsResponse.data || [];
+      const transactionPayload = transactionsResponse?.data?.data ?? transactionsResponse?.data;
+      const transactionData = Array.isArray(transactionPayload)
+        ? transactionPayload
+        : Array.isArray(transactionPayload?.transactions)
+          ? transactionPayload.transactions
+          : [];
 
       setWallets(walletData);
-      setTransactions(Array.isArray(transactionData) ? transactionData.slice(0, 5) : []);
+      setTransactions(transactionData.slice(0, 5));
     } catch (err) {
       setError(err.message || 'Unable to load your dashboard. Please try again.');
     } finally {

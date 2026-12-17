@@ -59,7 +59,7 @@ export const authRegister = () => record('authRegister', {
 });
 export const fetchCurrentUser = () => record('fetchCurrentUser', { data: { data: { user } } });
 export const getUserWallets = () => record('getUserWallets', { data: { data: wallets } });
-export const getTransactions = () => record('getTransactions', { data: { data: [] } });
+export const getTransactions = (...args) => record('getTransactions', { data: { data: [] } }, ...args);
 export const lookupUser = () => record('lookupUser', { data: { data: { user } } });
 export const sendMoney = (...args) => record('sendMoney', success, ...args);
 export const lookupMerchant = () => record('lookupMerchant', { data: { data: { merchant } } });
@@ -137,7 +137,7 @@ async function flushRender() {
   }
 }
 
-async function mountApp(path, user) {
+async function mountApp(path, user, apiResponses = {}) {
   const localStorage = memoryStorage();
   const sessionStorage = memoryStorage();
   if (user) {
@@ -153,7 +153,7 @@ async function mountApp(path, user) {
   });
   globalThis.__zimPayApiCalls = [];
   globalThis.__zimPayApiFailures = {};
-  globalThis.__zimPayApiResponses = {};
+  globalThis.__zimPayApiResponses = apiResponses;
 
   let renderer;
   await act(async () => {
@@ -574,6 +574,80 @@ test('linked-account and merchant settings actions surface global confirmations'
     await act(async () => flushRender());
     assert.match(notificationText(renderer), /Incoming payments are active/);
     assert.equal(globalThis.__zimPayApiCalls.filter(({ name }) => name === 'updateMerchant').length, 3);
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('dashboard renders the five most recent transactions from the paginated history response', async () => {
+  const transactions = Array.from({ length: 6 }, (_, index) => ({
+    id: index + 1,
+    reference: `TXN-${index + 1}`,
+    transaction_type: 'SEND',
+    display_type: 'Sent',
+    counterparty_name: `Recipient ${index + 1}`,
+    amount: `${index + 1}.00`,
+    currency: 'USD',
+    status: 'SUCCESS',
+    status_display: 'Success',
+    created_at: '2026-12-17T10:00:00Z',
+  }));
+  let renderer;
+  try {
+    renderer = await mountApp('/dashboard', authenticatedUser, {
+      getTransactions: {
+        data: {
+          data: {
+            transactions,
+            pagination: { page: 1, limit: 5, total_count: 6, total_pages: 2 },
+          },
+        },
+      },
+    });
+
+    const recentRows = renderer.root.findAll((node) => (
+      typeof node.props.className === 'string'
+      && node.props.className.split(' ').includes('dashboard-transaction')
+    ));
+    assert.equal(recentRows.length, 5);
+    assert.match(nodeText(recentRows[0]), /Recipient 1/);
+    assert.doesNotMatch(nodeText(renderer.root), /Recipient 6/);
+    assert.deepEqual(
+      globalThis.__zimPayApiCalls.find(({ name }) => name === 'getTransactions').args[0],
+      { limit: 5 },
+    );
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('dashboard shows its empty state for an empty transaction response', async () => {
+  let renderer;
+  try {
+    renderer = await mountApp('/dashboard', authenticatedUser, {
+      getTransactions: { data: { data: { transactions: [], pagination: { total_count: 0 } } } },
+    });
+    assert.match(nodeText(renderer.root), /No transactions yet/);
+    assert.equal(renderer.root.findAll((node) => (
+      typeof node.props.className === 'string'
+      && node.props.className.split(' ').includes('dashboard-transaction')
+    )).length, 0);
+  } finally {
+    await unmountApp(renderer);
+  }
+});
+
+test('dashboard safely shows its empty state for malformed transaction response data', async () => {
+  let renderer;
+  try {
+    renderer = await mountApp('/dashboard', authenticatedUser, {
+      getTransactions: { data: { data: { items: 'not-an-array' } } },
+    });
+    assert.match(nodeText(renderer.root), /No transactions yet/);
+    assert.equal(renderer.root.findAll((node) => (
+      typeof node.props.className === 'string'
+      && node.props.className.split(' ').includes('dashboard-transaction')
+    )).length, 0);
   } finally {
     await unmountApp(renderer);
   }

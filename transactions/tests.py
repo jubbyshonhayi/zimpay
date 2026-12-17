@@ -8,6 +8,117 @@ from transactions.models import Transaction
 from transactions.services import merchant_withdraw, process_transaction
 from wallet.models import Wallet
 from wallet.services import lock_wallets_in_pk_order
+from rest_framework.test import APIClient
+
+
+class PersonalTransactionHistoryTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            phone_number='+263770000201',
+            password='TestPass123!',
+            full_name='History Owner',
+        )
+        self.other = User.objects.create_user(
+            phone_number='+263770000202',
+            password='TestPass123!',
+            full_name='Other Person',
+        )
+        self.third = User.objects.create_user(
+            phone_number='+263770000203',
+            password='TestPass123!',
+            full_name='Third Person',
+        )
+        self.client.force_authenticate(user=self.user)
+        sender_wallet = Wallet.objects.get(user=self.user, currency='USD', wallet_type='PERSONAL')
+        receiver_wallet = Wallet.objects.get(user=self.other, currency='USD', wallet_type='PERSONAL')
+        third_wallet = Wallet.objects.get(user=self.third, currency='USD', wallet_type='PERSONAL')
+        zwl_wallet = Wallet.objects.get(user=self.other, currency='ZWL', wallet_type='PERSONAL')
+
+        self.sent = Transaction.objects.create(
+            sender_user=self.user,
+            receiver_user=self.other,
+            sender_wallet=sender_wallet,
+            receiver_wallet=receiver_wallet,
+            sender_type='USER',
+            receiver_type='USER',
+            amount=Decimal('12.50'),
+            currency='USD',
+            transaction_type='SEND',
+            status='SUCCESS',
+            reference='TXN-SEARCH-001',
+        )
+        self.received = Transaction.objects.create(
+            sender_user=self.other,
+            receiver_user=self.user,
+            sender_wallet=zwl_wallet,
+            receiver_wallet=Wallet.objects.get(user=self.user, currency='ZWL', wallet_type='PERSONAL'),
+            sender_type='USER',
+            receiver_type='USER',
+            amount=Decimal('8.00'),
+            currency='ZWL',
+            transaction_type='SEND',
+            status='PENDING',
+            reference='TXN-RECEIVE-002',
+        )
+        self.private = Transaction.objects.create(
+            sender_user=self.other,
+            receiver_user=self.third,
+            sender_wallet=receiver_wallet,
+            receiver_wallet=third_wallet,
+            sender_type='USER',
+            receiver_type='USER',
+            amount=Decimal('99.00'),
+            currency='USD',
+            transaction_type='SEND',
+            status='SUCCESS',
+            reference='TXN-PRIVATE-003',
+        )
+
+    def get_history(self, **params):
+        return self.client.get('/api/transactions/', params)
+
+    def history_payload(self, response):
+        return response.json()['data']
+
+    def test_search_and_combined_filters(self):
+        response = self.get_history(search='Other Person', currency='ZWL', direction='incoming', status='PENDING')
+        self.assertEqual(response.status_code, 200)
+        payload = self.history_payload(response)
+        references = [item['reference'] for item in payload['transactions']]
+        self.assertEqual(references, [self.received.reference])
+        self.assertEqual(payload['pagination']['total_count'], 1)
+
+    def test_search_reference_and_user_isolation(self):
+        response = self.get_history(search='TXN')
+        self.assertEqual(response.status_code, 200)
+        references = {
+            item['reference']
+            for item in self.history_payload(response)['transactions']
+        }
+        self.assertIn(self.sent.reference, references)
+        self.assertIn(self.received.reference, references)
+        self.assertNotIn(self.private.reference, references)
+
+    def test_sorting_and_pagination(self):
+        response = self.get_history(sort='oldest', limit=1, page=1)
+        payload = self.history_payload(response)
+        self.assertEqual(payload['pagination']['total_count'], 2)
+        self.assertEqual(payload['pagination']['total_pages'], 2)
+        self.assertEqual(len(payload['transactions']), 1)
+
+        invalid = self.get_history(page='bad')
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_date_range_and_invalid_filter_validation(self):
+        today = self.sent.created_at.strftime('%Y-%m-%d')
+        response = self.get_history(date_from=today, date_to=today)
+        self.assertEqual(response.status_code, 200)
+
+        invalid_range = self.get_history(date_from='2026-12-31', date_to='2026-01-01')
+        self.assertEqual(invalid_range.status_code, 400)
+        invalid_currency = self.get_history(currency='GBP')
+        self.assertEqual(invalid_currency.status_code, 400)
 
 
 class ProcessTransactionIntegrityTests(TestCase):

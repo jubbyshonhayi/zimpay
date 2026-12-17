@@ -1485,6 +1485,50 @@ button.settings-item:hover {
   justify-content: center;
 }
 
+.personal-history-filters {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.personal-history-filters .merchant-history-search {
+  grid-column: span 2;
+}
+
+.personal-transaction-card {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.personal-transaction-main,
+.personal-transaction-meta {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.personal-transaction-copy,
+.personal-transaction-result,
+.personal-transaction-meta > div {
+  min-width: 0;
+}
+
+.personal-transaction-result {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-2);
+  text-align: right;
+}
+
+.personal-transaction-meta {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.personal-transaction-meta > div {
+  flex: 1 1 0;
+}
+
 .merchant-recipient-lookup {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1741,6 +1785,14 @@ button.settings-item:hover {
   .merchant-action-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .personal-history-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .personal-history-filters .merchant-history-search {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 600px) {
@@ -1757,12 +1809,17 @@ button.settings-item:hover {
 
   .nav-links {
     gap: var(--space-1);
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .nav-link {
     min-height: 36px;
     padding: 0 var(--space-2);
     font-size: 0.84rem;
+    justify-content: center;
+    text-align: center;
   }
 
   .nav-user {
@@ -1878,6 +1935,28 @@ button.settings-item:hover {
 
   .merchant-history-search,
   .merchant-history-filter-actions {
+    grid-column: 1 / -1;
+  }
+
+  .personal-history-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .personal-history-filters .merchant-history-search,
+  .personal-history-filters .merchant-history-filter-actions {
+    grid-column: 1;
+  }
+
+  .personal-transaction-main {
+    gap: var(--space-2);
+  }
+
+  .personal-transaction-meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .personal-transaction-meta > div:last-child {
     grid-column: 1 / -1;
   }
 

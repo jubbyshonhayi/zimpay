@@ -1,6 +1,8 @@
 import logging
+import math
 
 from django.db.models import Q
+from django.utils.dateparse import parse_date
 from rest_framework import permissions, status
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -331,12 +333,21 @@ class TransactionListView(APIView):
             Q(transaction_type='SEND', receiver_user=request.user) |
             Q(transaction_type='DEPOSIT', receiver_user=request.user) |
             Q(transaction_type='WITHDRAW', sender_user=request.user) |
-            Q(transaction_type='MERCHANT_PAYMENT', sender_user=request.user, sender_type='USER')
-        )
+            Q(transaction_type='MERCHANT_PAYMENT', sender_user=request.user, sender_type='USER') |
+            Q(transaction_type='MERCHANT_PAYMENT', receiver_user=request.user)
+        ).select_related(
+            'sender_user',
+            'receiver_user',
+            'sender_wallet',
+            'receiver_wallet',
+            'sender_merchant',
+            'receiver_merchant',
+        ).distinct()
         
         # Optional filters
         txn_type = request.query_params.get('type')
         if txn_type:
+            txn_type = txn_type.upper()
             if txn_type not in {'SEND', 'DEPOSIT', 'WITHDRAW', 'MERCHANT_PAYMENT'}:
                 return error_response(
                     message='Wrong transaction type for personal history',
@@ -348,33 +359,94 @@ class TransactionListView(APIView):
         
         currency = request.query_params.get('currency')
         if currency:
+            currency = currency.upper()
+            if currency not in {'USD', 'ZWL'}:
+                return error_response('Currency must be USD or ZWL.', field='currency', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
             transactions = transactions.filter(currency=currency)
         
         txn_status = request.query_params.get('status')
         if txn_status:
+            txn_status = txn_status.upper()
+            if txn_status not in {'PENDING', 'SUCCESS', 'FAILED'}:
+                return error_response('Invalid transaction status.', field='status', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
             transactions = transactions.filter(status=txn_status)
-        
-        # Pagination
-        try:
-            limit = int(request.query_params.get('limit', 50))
-        except (TypeError, ValueError):
-            limit = 50
-        limit = max(1, min(limit, 100))
 
-        transactions = transactions.order_by('-created_at')
+        direction = request.query_params.get('direction', '').lower()
+        if direction == 'incoming':
+            transactions = transactions.filter(
+                Q(transaction_type='SEND', receiver_user=request.user)
+                | Q(transaction_type='DEPOSIT', receiver_user=request.user)
+                | Q(transaction_type='MERCHANT_PAYMENT', receiver_user=request.user)
+            )
+        elif direction == 'outgoing':
+            transactions = transactions.filter(
+                Q(transaction_type='SEND', sender_user=request.user)
+                | Q(transaction_type='WITHDRAW', sender_user=request.user)
+                | Q(transaction_type='MERCHANT_PAYMENT', sender_user=request.user)
+            )
+        elif direction:
+            return error_response('Direction must be incoming or outgoing.', field='direction', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+
+        for param, lookup in (('date_from', 'gte'), ('date_to', 'lte')):
+            value = request.query_params.get(param)
+            if value:
+                parsed_date = parse_date(value)
+                if not parsed_date:
+                    return error_response(f'{param} must use YYYY-MM-DD format.', field=param, status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+                transactions = transactions.filter(**{f'created_at__date__{lookup}': parsed_date})
+
+        date_from = request.query_params.get('date_from')
+        date_to = request.query_params.get('date_to')
+        if date_from and date_to:
+            parsed_from = parse_date(date_from)
+            parsed_to = parse_date(date_to)
+            if parsed_from and parsed_to and parsed_from > parsed_to:
+                return error_response('date_from must not be after date_to.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+
+        search = request.query_params.get('search', '').strip()
+        if len(search) > 100:
+            return error_response('Search must be 100 characters or fewer.', field='search', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+        if search:
+            transactions = transactions.filter(
+                Q(reference__icontains=search)
+                | Q(sender_user__full_name__icontains=search)
+                | Q(sender_user__phone_number__icontains=search)
+                | Q(receiver_user__full_name__icontains=search)
+                | Q(receiver_user__phone_number__icontains=search)
+                | Q(sender_merchant__business_name__icontains=search)
+                | Q(sender_merchant__merchant_id__icontains=search)
+                | Q(receiver_merchant__business_name__icontains=search)
+                | Q(receiver_merchant__merchant_id__icontains=search)
+            )
+
+        try:
+            page = int(request.query_params.get('page', 1))
+            limit = int(request.query_params.get('limit', 20))
+        except (TypeError, ValueError):
+            return error_response('Page and limit must be integers.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+        if page < 1 or limit < 1 or limit > 100:
+            return error_response('Page must be positive and limit must be between 1 and 100.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+
+        sort = request.query_params.get('sort', 'newest').lower()
+        if sort not in {'newest', 'oldest'}:
+            return error_response('Sort must be newest or oldest.', field='sort', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+        transactions = transactions.order_by('created_at' if sort == 'oldest' else '-created_at', 'id' if sort == 'oldest' else '-id')
         total_count = transactions.count()
-        transactions = transactions[:limit]
+        start = (page - 1) * limit
+        transactions = transactions[start:start + limit]
 
         serializer = TransactionSerializer(transactions, many=True, context={'request': request})
 
-        if total_count == 0:
-            return success_response(
-                data=[],
-                message="No transactions found"
-            )
-
         return success_response(
-            data=serializer.data,
+            data={
+                'transactions': serializer.data,
+                'pagination': {
+                    'page': page,
+                    'limit': limit,
+                    'total_count': total_count,
+                    'total_pages': math.ceil(total_count / limit),
+                },
+            },
             message="Transactions retrieved"
         )
 
