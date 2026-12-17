@@ -195,6 +195,8 @@ class Transaction(models.Model):
 
     def get_sender_display_name(self):
         """Return sender display name for UI, including merchant business name when appropriate."""
+        if self.sender_merchant:
+            return self.sender_merchant.business_name
         if self.sender_user:
             return self.sender_user.display_name
         if self.sender_wallet and self.sender_wallet.wallet_type == 'MERCHANT' and self.sender_wallet.merchant:
@@ -205,6 +207,10 @@ class Transaction(models.Model):
 
     def get_sender_display_phone(self):
         """Return sender display phone for UI, including merchant owner phone when appropriate."""
+        if self.sender_merchant or (
+            self.sender_wallet and self.sender_wallet.wallet_type == 'MERCHANT'
+        ):
+            return None
         if self.sender_user and getattr(self.sender_user, 'phone_number', None):
             return self.sender_user.phone_number
         if self.sender_wallet and self.sender_wallet.user and getattr(self.sender_wallet.user, 'phone_number', None):
@@ -213,10 +219,10 @@ class Transaction(models.Model):
 
     def get_receiver_display_name(self):
         """Return receiver display name for UI, including merchant business name when appropriate."""
-        if self.receiver_user:
-            return self.receiver_user.display_name
         if self.receiver_merchant:
             return self.receiver_merchant.business_name
+        if self.receiver_user:
+            return self.receiver_user.display_name
         if self.receiver_wallet and self.receiver_wallet.wallet_type == 'MERCHANT' and self.receiver_wallet.merchant:
             return self.receiver_wallet.merchant.business_name
         if self.receiver_wallet and self.receiver_wallet.user:
@@ -225,6 +231,10 @@ class Transaction(models.Model):
 
     def get_receiver_display_phone(self):
         """Return receiver display phone for UI, using merchant owner phone where available."""
+        if self.receiver_merchant or (
+            self.receiver_wallet and self.receiver_wallet.wallet_type == 'MERCHANT'
+        ):
+            return None
         if self.receiver_user and getattr(self.receiver_user, 'phone_number', None):
             return self.receiver_user.phone_number
         if self.receiver_wallet and self.receiver_wallet.user and getattr(self.receiver_wallet.user, 'phone_number', None):
@@ -354,6 +364,8 @@ class Transaction(models.Model):
                     raise ValidationError("MERCHANT_PAYMENT receiver wallet must be MERCHANT when sending from a personal wallet")
                 if not self.receiver_merchant:
                     raise ValidationError("MERCHANT_PAYMENT must have receiver_merchant")
+                if self.receiver_wallet.merchant_id != self.receiver_merchant.pk:
+                    raise ValidationError("Receiver wallet must belong to receiver_merchant")
                 if self.receiver_user:
                     raise ValidationError("MERCHANT_PAYMENT cannot have personal receiver references")
                 if self.sender_wallet.user != self.sender_user:
@@ -361,18 +373,34 @@ class Transaction(models.Model):
                 if self.sender_wallet.wallet_type == 'PERSONAL' and self.receiver_wallet.user == self.sender_user:
                     raise ValidationError("Cannot pay your own merchant account")
             elif self.sender_wallet.wallet_type == 'MERCHANT':
-                if self.receiver_wallet.wallet_type != 'PERSONAL':
-                    raise ValidationError("MERCHANT_PAYMENT receiver wallet must be PERSONAL when sending from a merchant wallet")
-                if not self.receiver_user:
-                    raise ValidationError("MERCHANT_PAYMENT from a merchant wallet must have receiver_user")
-                if self.receiver_merchant:
-                    raise ValidationError("MERCHANT_PAYMENT from a merchant wallet cannot have receiver_merchant")
+                if not self.sender_merchant:
+                    raise ValidationError("MERCHANT_PAYMENT from a merchant wallet must include sender_merchant")
                 if self.sender_wallet.user != self.sender_user:
                     raise ValidationError("Sender wallet must belong to sender_user")
-                if self.receiver_wallet.user != self.receiver_user:
-                    raise ValidationError("Receiver wallet must belong to receiver_user")
-                if self.sender_wallet.wallet_type == 'MERCHANT' and not self.sender_merchant:
-                    raise ValidationError("MERCHANT_PAYMENT from a merchant wallet must include sender_merchant")
+                if self.sender_merchant.user != self.sender_user:
+                    raise ValidationError("Sender merchant must belong to sender_user")
+                if self.sender_wallet.merchant_id != self.sender_merchant.pk:
+                    raise ValidationError("Sender wallet must belong to sender_merchant")
+                if self.receiver_wallet.wallet_type == 'PERSONAL':
+                    if not self.receiver_user:
+                        raise ValidationError("MERCHANT_PAYMENT to a personal wallet must have receiver_user")
+                    if self.receiver_merchant:
+                        raise ValidationError("MERCHANT_PAYMENT to a personal wallet cannot have receiver_merchant")
+                    if self.receiver_wallet.user != self.receiver_user:
+                        raise ValidationError("Receiver wallet must belong to receiver_user")
+                elif self.receiver_wallet.wallet_type == 'MERCHANT':
+                    if not self.receiver_merchant:
+                        raise ValidationError("MERCHANT_PAYMENT to a merchant wallet must include receiver_merchant")
+                    if self.receiver_user:
+                        raise ValidationError("MERCHANT_PAYMENT to a merchant wallet cannot have receiver_user")
+                    if self.receiver_wallet.user != self.receiver_merchant.user:
+                        raise ValidationError("Receiver wallet must belong to receiver_merchant")
+                    if self.receiver_wallet.merchant_id != self.receiver_merchant.pk:
+                        raise ValidationError("Receiver wallet must belong to receiver_merchant")
+                    if self.sender_merchant == self.receiver_merchant:
+                        raise ValidationError("Cannot pay your own merchant account")
+                else:
+                    raise ValidationError("MERCHANT_PAYMENT receiver wallet must be PERSONAL or MERCHANT")
             else:
                 raise ValidationError("MERCHANT_PAYMENT sender wallet must be PERSONAL or MERCHANT")
             if self.sender_wallet.currency != self.receiver_wallet.currency:

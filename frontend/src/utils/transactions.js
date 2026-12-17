@@ -35,7 +35,7 @@ export function describeTransaction(txn) {
     return {
       title: `${amount} → ${direction}`,
       subtitle: `Paid from merchant wallet`,
-      type: 'Merchant Payment',
+      type: 'Paid',
       counterparty: receiverName,
       direction,
       amount,

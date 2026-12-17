@@ -19,16 +19,16 @@ const ACTION_COPY = {
     title: 'Deposit to merchant wallet',
     accountLabel: 'From linked account',
     button: 'Deposit',
-    success: 'Deposit successful.',
-    info: 'Select a linked account and add funds into your merchant wallet.',
+    success: 'Deposit settled.',
+    info: 'External provider settlement is not integrated. Development simulations adjust only the ZimPay ledger.',
   },
   withdraw: {
     eyebrow: 'Merchant Withdraw',
     title: 'Withdraw from merchant wallet',
     accountLabel: 'To linked account',
     button: 'Withdraw',
-    success: 'Withdrawal successful.',
-    info: 'Select a linked account and withdraw funds from your merchant wallet.',
+    success: 'Withdrawal settled.',
+    info: 'External provider settlement is not integrated. Development simulations adjust only the ZimPay ledger.',
   },
   'transfer-to-personal': {
     eyebrow: 'Merchant Transfer',
@@ -60,6 +60,7 @@ function MerchantMoneyAction() {
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [success, setSuccess] = useState('');
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinError, setPinError] = useState('');
@@ -148,7 +149,19 @@ function MerchantMoneyAction() {
 
   const finishSuccess = async (response, idempotencyKey) => {
     const data = response.data?.data || response.data;
-    setSuccess(`${copy.success} Reference: ${data.reference || data.transaction?.reference || 'completed'}`);
+    const transaction = data.transaction;
+    const reference = data.reference || transaction?.reference || 'completed';
+    if (needsLinkedAccount && transaction?.external_funds_moved !== true) {
+      setSuccess('');
+      setNotice(
+        transaction?.simulation && transaction.external_funds_moved === false
+          ? `Development simulation recorded in the ZimPay ledger only. No external funds moved. Reference: ${reference}`
+          : `The request was recorded, but external settlement is not confirmed. Check your linked account before relying on it. Reference: ${reference}`
+      );
+    } else {
+      setNotice('');
+      setSuccess(`${copy.success} Reference: ${reference}`);
+    }
     idempotency.complete(idempotencyKey);
     setAmount('');
     setLinkedAccountId('');
@@ -161,6 +174,7 @@ function MerchantMoneyAction() {
     event.preventDefault();
     setError('');
     setSuccess('');
+    setNotice('');
     setPinError('');
     if (idempotency.canStartNew) {
       setError('Start a new operation after correcting the rejected transaction.');
@@ -239,7 +253,14 @@ function MerchantMoneyAction() {
       </div>
 
       {success && <Alert type="success">{success}</Alert>}
+      {notice && <Alert type="warning">{notice}</Alert>}
       {error && <Alert type="error">{error}</Alert>}
+      {needsLinkedAccount && (
+        <Alert type="warning">
+          Linked-account deposits and withdrawals are not connected to an external provider.
+          A development simulation may change your ZimPay wallet balance, but does not move money through the linked account.
+        </Alert>
+      )}
       <PendingOperationNotice
         needsResume={idempotency.needsResume}
         canStartNew={idempotency.canStartNew}

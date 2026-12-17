@@ -29,6 +29,8 @@ class TransactionSerializer(serializers.ModelSerializer[Transaction]):
     formatted_summary = serializers.SerializerMethodField()
     transaction_type_display = serializers.CharField(source='get_transaction_type_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    simulation = serializers.SerializerMethodField()
+    external_funds_moved = serializers.SerializerMethodField()
 
     class Meta:
         model = Transaction
@@ -57,6 +59,8 @@ class TransactionSerializer(serializers.ModelSerializer[Transaction]):
             'currency',
             'status',
             'status_display',
+            'simulation',
+            'external_funds_moved',
             'created_at',
             'updated_at',
         )
@@ -124,6 +128,13 @@ class TransactionSerializer(serializers.ModelSerializer[Transaction]):
         viewer = self._viewer()
         if obj.transaction_type == 'SEND' and viewer and obj.receiver_user_id == viewer.id:
             return 'Received'
+        if obj.transaction_type == 'MERCHANT_PAYMENT':
+            if obj.receiver_merchant and viewer and obj.receiver_merchant.user_id == viewer.id:
+                return 'Received'
+            if obj.sender_merchant and viewer and obj.sender_merchant.user_id == viewer.id:
+                return 'Paid'
+            if obj.sender_merchant and viewer and obj.receiver_user_id == viewer.id:
+                return 'Received'
         if obj.transaction_type in ('MERCHANT_WITHDRAW', 'MERCHANT_TRANSFER_TO_PERSONAL') and viewer and obj.user_id == viewer.id:
             return 'Merchant Withdraw'
         return {
@@ -145,13 +156,19 @@ class TransactionSerializer(serializers.ModelSerializer[Transaction]):
             return self.get_receiver_name(obj)
 
         if obj.transaction_type == 'MERCHANT_PAYMENT':
-            if obj.sender_merchant and obj.receiver_user:
-                return self.get_receiver_name(obj)
+            if obj.sender_merchant:
+                if viewer and obj.sender_merchant.user_id == viewer.id:
+                    return self.get_receiver_name(obj)
+                return obj.sender_merchant.business_name
+            if obj.receiver_merchant and viewer and obj.receiver_merchant.user_id == viewer.id:
+                return self.get_sender_name(obj)
             return self.get_merchant_name(obj)
 
-        if obj.transaction_type in ('MERCHANT_WITHDRAW', 'MERCHANT_TRANSFER_TO_PERSONAL'):
-            if obj.sender_wallet and obj.sender_wallet.wallet_type == 'MERCHANT' and obj.sender_wallet.merchant:
-                return obj.sender_wallet.merchant.business_name
+        if obj.transaction_type == 'MERCHANT_TRANSFER_TO_PERSONAL':
+            return 'Personal wallet'
+
+        if obj.transaction_type == 'MERCHANT_WITHDRAW':
+            return 'Linked account'
 
         return None
 
@@ -179,6 +196,13 @@ class TransactionSerializer(serializers.ModelSerializer[Transaction]):
         if display_type == 'Merchant Withdraw':
             return f"Merchant withdrew {amount}"
         return f"{display_type} {amount}"
+
+    def get_simulation(self, obj: Any) -> bool:
+        return bool((obj.metadata or {}).get('simulation', False))
+
+    def get_external_funds_moved(self, obj: Any) -> bool | None:
+        value = (obj.metadata or {}).get('external_funds_moved')
+        return value if isinstance(value, bool) else None
 
 
 class SendMoneySerializer(serializers.Serializer):

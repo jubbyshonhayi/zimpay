@@ -729,13 +729,32 @@ def merchant_withdraw_to_linked_account(merchant_user, amount, currency='USD', l
 
 
 @transaction.atomic
-def merchant_scan_to_pay(merchant_user, receiver_user, amount, currency='USD'):
-    """Merchant pays a user (scan-to-pay)."""
+def merchant_scan_to_pay(merchant_user, recipient, amount, currency='USD'):
+    """Merchant pays a personal user or another merchant through the central transaction service."""
 
     try:
         merchant = merchant_user.merchant
     except Merchant.DoesNotExist:
         raise ValueError("You are not a merchant")
+
+    if isinstance(recipient, Merchant):
+        if recipient.user_id == merchant_user.id:
+            raise ValueError("Cannot pay your own merchant account")
+        if recipient.id == merchant.id:
+            raise ValueError("Cannot pay your own merchant account")
+        recipient_merchant = recipient
+        receiver_user = None
+        recipient_wallet_type = 'MERCHANT'
+    else:
+        from accounts.models import User
+
+        if not isinstance(recipient, User):
+            raise ValueError("Recipient must be a user or merchant")
+        if recipient.id == merchant_user.id:
+            raise ValueError("Cannot pay yourself; use transfer to personal wallet")
+        recipient_merchant = None
+        receiver_user = recipient
+        recipient_wallet_type = 'PERSONAL'
 
     try:
         merchant_wallet = Wallet.objects.get(
@@ -748,20 +767,21 @@ def merchant_scan_to_pay(merchant_user, receiver_user, amount, currency='USD'):
 
     try:
         receiver_wallet = Wallet.objects.get(
-            user=receiver_user,
+            user=recipient.user if recipient_merchant else receiver_user,
             currency=currency,
-            wallet_type='PERSONAL'
+            wallet_type=recipient_wallet_type
         )
     except Wallet.DoesNotExist:
-        raise ValueError(f"Receiver does not have a {currency} personal wallet")
+        raise ValueError(f"Receiver does not have a {currency} {recipient_wallet_type.lower()} wallet")
 
-    tenant_txn = process_transaction(
+    txn = process_transaction(
         sender_wallet=merchant_wallet,
         receiver_wallet=receiver_wallet,
         amount=amount,
         transaction_type='MERCHANT_PAYMENT',
         user=merchant_user,
         receiver_user=receiver_user,
+        receiver_merchant=recipient_merchant,
     )
 
-    return tenant_txn
+    return txn

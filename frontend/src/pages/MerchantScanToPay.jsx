@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import QrScanner from 'qr-scanner';
-import { verifyQRCode, merchantScanToPay } from '../services/api';
+import { verifyQRCode, merchantScanToPay, lookupMerchant } from '../services/api';
 import Alert from '../components/Alert';
 import PinModal from '../components/PinModal';
 import PendingOperationNotice from '../components/PendingOperationNotice';
@@ -21,6 +21,7 @@ function MerchantScanToPay() {
   const [loading, setLoading] = useState(false);
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('USD');
+  const [merchantId, setMerchantId] = useState('');
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -65,20 +66,35 @@ function MerchantScanToPay() {
           try {
             const verification = await verifyQRCode({ qr_data: result.data });
             const verified = verification.data?.data || verification.data;
-            const user = verified?.user || verified?.data?.user || verified;
-
-            if (!user || !user.phone_number) {
-              throw new Error('This QR code is not a user account.');
+            const merchant = verified?.merchant || verified?.data?.merchant;
+            if (merchant) {
+              const id = merchant.merchant_id || merchant.id;
+              if (!id || !merchant.business_name) {
+                throw new Error('This merchant QR code is incomplete.');
+              }
+              setScanResult({
+                type: 'merchant',
+                merchantId: id,
+                displayName: merchant.business_name,
+                isActive: true,
+              });
+              setScanError('');
+              return;
             }
 
+            const user = verified?.user || verified?.data?.user || verified;
+            if (!user || !user.phone_number) {
+              throw new Error('This QR code is not a supported ZimPay account.');
+            }
             setScanResult({
+              type: 'user',
               phone: user.phone_number,
               displayName: user.display_name || user.phone_number,
             });
             setScanError('');
           } catch (err) {
             const message = err?.message || 'Unable to verify QR code.';
-            setScanError(message.includes('user account') ? message : 'Unable to verify QR code.');
+            setScanError(message.includes('QR code') || message.includes('ZimPay account') ? message : 'Unable to verify QR code.');
           } finally {
             setLoading(false);
             setScanning(false);
@@ -131,6 +147,40 @@ function MerchantScanToPay() {
     startScanner();
   };
 
+  const handleMerchantLookup = async (event) => {
+    event.preventDefault();
+    const id = merchantId.trim();
+    if (!id) {
+      setError('Enter a merchant ID.');
+      return;
+    }
+    if (idempotency.attempted) return;
+
+    stopScanner();
+    setLoading(true);
+    setError('');
+    setScanError('');
+    setScanResult(null);
+    try {
+      const response = await lookupMerchant(id);
+      const data = response.data?.data || response.data;
+      const merchant = data?.merchant;
+      if (!merchant?.merchant_id || !merchant.business_name) {
+        throw new Error('The merchant lookup returned incomplete details.');
+      }
+      setScanResult({
+        type: 'merchant',
+        merchantId: merchant.merchant_id,
+        displayName: merchant.business_name,
+        isActive: merchant.is_active !== false,
+      });
+    } catch (err) {
+      setError(err.message || 'Unable to find that merchant.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
@@ -143,8 +193,12 @@ function MerchantScanToPay() {
       return;
     }
 
-    if (!scanResult?.phone) {
-      setError('Scan a user QR code first.');
+    if (!scanResult) {
+      setError('Scan a payment QR code or look up a merchant by ID.');
+      return;
+    }
+    if (scanResult.isActive === false) {
+      setError('This business has paused incoming payments.');
       return;
     }
 
@@ -155,7 +209,9 @@ function MerchantScanToPay() {
     }
 
     setPendingPayload({
-      receiver_phone: scanResult.phone,
+      ...(scanResult.type === 'merchant'
+        ? { merchant_id: scanResult.merchantId }
+        : { receiver_phone: scanResult.phone }),
       amount: amountValue,
       currency,
     });
@@ -200,9 +256,9 @@ function MerchantScanToPay() {
       <div className="page-header">
         <div>
           <p className="eyebrow">Merchant scan payment</p>
-          <h1>Scan a customer QR</h1>
+          <h1>Scan to Pay</h1>
           <p className="page-description">
-            Scan a personal QR code to send money from your merchant wallet.
+            Pay a customer or another business directly from your merchant wallet.
           </p>
         </div>
       </div>
@@ -222,21 +278,52 @@ function MerchantScanToPay() {
         <video ref={videoRef} className="scan-video" muted playsInline />
         {(scanning || loading) && (
           <div className="scan-overlay">
-            {loading ? 'Verifying QR code...' : 'Scanning for user QR code...'}
+            {loading ? 'Verifying recipient...' : 'Scanning for a ZimPay payment QR code...'}
           </div>
         )}
       </div>
 
       <div className="form-card">
+        <form className="merchant-recipient-lookup" onSubmit={handleMerchantLookup}>
+          <label className="form-field" htmlFor="merchant-recipient-id">
+            <span>Or find a business by Merchant ID</span>
+            <input
+              id="merchant-recipient-id"
+              type="text"
+              value={merchantId}
+              onChange={(event) => setMerchantId(event.target.value)}
+              placeholder="Enter Merchant ID"
+              maxLength={20}
+              disabled={loading || (idempotency.attempted && !idempotency.needsResume)}
+            />
+          </label>
+          <button
+            className="secondary-button"
+            type="submit"
+            disabled={!merchantId.trim() || loading || (idempotency.attempted && !idempotency.needsResume)}
+          >
+            Find business
+          </button>
+        </form>
+
         {scanResult ? (
           <div className="form-section">
-            <h3>Receiver</h3>
+            <h3>Confirm recipient</h3>
             <p>{scanResult.displayName}</p>
-            <p>{scanResult.phone}</p>
+            {scanResult.type === 'merchant' ? (
+              <>
+                <p>Merchant ID {scanResult.merchantId}</p>
+                {scanResult.isActive === false && (
+                  <Alert type="warning">This business has paused incoming payments.</Alert>
+                )}
+              </>
+            ) : (
+              <p>{scanResult.phone}</p>
+            )}
           </div>
         ) : (
           <div className="form-section">
-            <p>Point the camera at a personal QR code to load the receiver details.</p>
+            <p>Scan a ZimPay personal or business QR code, or find a business using its Merchant ID.</p>
           </div>
         )}
 
@@ -273,7 +360,7 @@ function MerchantScanToPay() {
           <button className="secondary-button" type="button" onClick={handleRetry} disabled={scanning || loading || idempotency.attempted}>
             Retry Scan
           </button>
-          <button className="primary-button" type="button" onClick={handleSubmit} disabled={!scanResult || loading || idempotency.needsResume || idempotency.blockedOperation || idempotency.canStartNew || idempotency.attempted}>
+          <button className="primary-button" type="button" onClick={handleSubmit} disabled={!scanResult || scanResult.isActive === false || loading || idempotency.needsResume || idempotency.blockedOperation || idempotency.canStartNew || idempotency.attempted}>
             {loading ? 'Preparing payment…' : 'Continue to pay'}
           </button>
         </div>

@@ -1,18 +1,30 @@
-//MerchantDashboard,jsx
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { getMerchantSummary, getMerchantTransactions, getMyMerchant, updateMerchant } from '../services/api';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import QRCode from 'react-qr-code';
 import Alert from '../components/Alert';
-import { describeTransaction, formatMoney } from '../utils/transactions';
+import Icon from '../components/Icon';
+import MerchantTransactionRow from '../components/MerchantTransactionRow';
+import {
+  getMerchantSummary,
+  getMerchantTransactions,
+  getMyMerchant,
+  updateMerchant,
+} from '../services/api';
+import { formatMoney } from '../utils/transactions';
+
+const currencies = ['USD', 'ZWL'];
+const QRCodeComponent = QRCode?.default || QRCode;
 
 function MerchantDashboard() {
   const navigate = useNavigate();
   const [merchant, setMerchant] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [summary, setSummary] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [shareSuccess, setShareSuccess] = useState('');
+  const [summaryError, setSummaryError] = useState('');
+  const [transactionsError, setTransactionsError] = useState('');
+  const [notice, setNotice] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
   useEffect(() => {
@@ -24,91 +36,99 @@ function MerchantDashboard() {
     setError('');
 
     try {
-      const [merchantResponse, transactionsResponse, summaryResponse] = await Promise.all([
+      const results = await Promise.allSettled([
         getMyMerchant(),
-        getMerchantTransactions({ limit: 100 }),
         getMerchantSummary(),
+        getMerchantTransactions({ page: 1, limit: 5 }),
       ]);
-
-      setMerchant(merchantResponse.data?.data || merchantResponse.data);
-      setSummary(summaryResponse.data?.data || {});
-
-      const txns = transactionsResponse.data?.data || [];
-      setTransactions(Array.isArray(txns) ? txns : []);
-    } catch (err) {
-      if (err.status === 404) {
-        navigate('/become-merchant');
-        return;
+      const [merchantResult, summaryResult, transactionsResult] = results;
+      if (merchantResult.status === 'rejected') {
+        if (merchantResult.reason.status === 404) {
+          navigate('/become-merchant');
+          return;
+        }
+        throw merchantResult.reason;
       }
-      setError(err.message || 'Failed to load merchant data');
+
+      const merchantData = merchantResult.value.data?.data || merchantResult.value.data;
+      setMerchant(merchantData);
+
+      if (summaryResult.status === 'fulfilled') {
+        const summaryData = summaryResult.value.data?.data || summaryResult.value.data;
+        setSummary(summaryData);
+        setSummaryError('');
+      } else {
+        setSummary(null);
+        setSummaryError(summaryResult.reason.message || 'Unable to load merchant earnings.');
+      }
+
+      if (transactionsResult.status === 'fulfilled') {
+        const historyData = transactionsResult.value.data?.data || transactionsResult.value.data;
+        setTransactions(Array.isArray(historyData?.transactions) ? historyData.transactions : []);
+        setTransactionsError('');
+      } else {
+        setTransactions([]);
+        setTransactionsError(transactionsResult.reason.message || 'Unable to load recent transactions.');
+      }
+    } catch (err) {
+      setError(err.message || 'Unable to load merchant dashboard.');
     } finally {
       setLoading(false);
     }
   };
 
-  const monthEarnings = useMemo(() => {
-    const now = new Date();
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    return transactions.reduce(
-      (totals, txn) => {
-        const txnDate = new Date(txn.created_at);
-        const txnMonth = `${txnDate.getFullYear()}-${String(txnDate.getMonth() + 1).padStart(2, '0')}`;
-        if (txn.status !== 'SUCCESS' || txnMonth !== currentMonth || !txn.currency) {
-          return totals;
-        }
-        if (txn.currency === 'USD' || txn.currency === 'ZWL') {
-          totals[txn.currency] += Number(txn.amount || 0);
-        }
-        return totals;
-      },
-      { USD: 0, ZWL: 0 }
-    );
-  }, [transactions]);
-
-  const qrValue = merchant ? JSON.stringify({ type: 'merchant', merchant_id: merchant.merchant_id }) : '';
-  const qrUrl = qrValue
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(qrValue)}`
-    : '';
-
-  const usdMerchantWallet = merchant?.wallets?.find((wallet) => wallet.currency === 'USD');
-  const zwlMerchantWallet = merchant?.wallets?.find((wallet) => wallet.currency === 'ZWL');
-
-  const handleShareQR = async () => {
-    const shareText = `Pay ${merchant.business_name} with ZimPay merchant ID ${merchant.merchant_id}.`;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: `${merchant.business_name} - ZimPay`, text: shareText });
-      } else {
-        await navigator.clipboard.writeText(shareText);
-        setShareSuccess('Merchant info copied to clipboard.');
-      }
-    } catch (err) {
-      if (err.name !== 'AbortError') {
-        setError('Unable to share merchant info.');
-      }
-    }
-  };
-
-  const goToMerchantScan = () => navigate('/merchant/scan');
-  const goToTransferToPersonal = () => navigate('/merchant/transfer-to-personal');
-  const goToMerchantDeposit = () => navigate('/merchant/deposit');
-  const goToMerchantWithdraw = () => navigate('/merchant/withdraw');
-
   const handleStatusToggle = async () => {
     if (!merchant) return;
     setUpdatingStatus(true);
     setError('');
+    setNotice('');
+
     try {
       const response = await updateMerchant({ is_active: !merchant.is_active });
       const updated = response.data?.data || response.data;
       setMerchant(updated);
-      setShareSuccess(updated.is_active ? 'Payments activated.' : 'Payments paused.');
+      setNotice(updated.is_active ? 'Incoming business payments are active.' : 'Incoming business payments are paused.');
     } catch (err) {
-      setError(err.message || 'Unable to update business status.');
+      setError(err.message || 'Unable to update business payment status.');
     } finally {
       setUpdatingStatus(false);
     }
   };
+
+  const walletBalance = (currency) => {
+    const wallet = merchant?.wallets?.find((item) => item.currency === currency);
+    return wallet ? formatMoney(wallet.balance, currency) : 'Not available';
+  };
+
+  const handleShareDetails = async () => {
+    const text = `Pay ${merchant.business_name} with ZimPay merchant ID ${merchant.merchant_id}.`;
+    setError('');
+    setNotice('');
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `${merchant.business_name} - ZimPay`, text });
+      } else {
+        await navigator.clipboard.writeText(text);
+        setNotice('Merchant details copied to clipboard.');
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') setError('Unable to share merchant details.');
+    }
+  };
+
+  const summaryAmount = (key, currency) => {
+    const amount = summary?.[key]?.[currency];
+    return amount === undefined || amount === null ? '—' : formatMoney(amount, currency);
+  };
+
+  const qrValue = merchant?.qr_payload
+    ? JSON.stringify(merchant.qr_payload)
+    : JSON.stringify({
+      type: 'MERCHANT',
+      id: merchant?.merchant_id,
+      merchant_id: merchant?.merchant_id,
+      business_name: merchant?.business_name,
+    });
 
   if (loading && !merchant) {
     return (
@@ -121,157 +141,196 @@ function MerchantDashboard() {
   if (!merchant) {
     return (
       <section className="page-card">
-        <div className="page-header">
-          <h1>Merchant Dashboard</h1>
+        {error && <Alert type="error" onDismiss={() => setError('')}>{error}</Alert>}
+        <div className="empty-state">
+          <h1>Merchant dashboard</h1>
+          <p>Create a merchant profile to manage business payments.</p>
+          <Link className="primary-button" to="/become-merchant">Become a merchant</Link>
         </div>
-        <Alert type="info">Create a merchant profile to receive business payments.</Alert>
       </section>
     );
   }
 
   return (
-    <section className="page-card">
-      <div className="page-header">
+    <section className="page-card merchant-dashboard">
+      <header className="merchant-dashboard-header">
         <div>
-          <p className="eyebrow">Merchant Dashboard</p>
+          <p className="eyebrow">Business overview</p>
           <h1>{merchant.business_name}</h1>
           <p className="page-description">Merchant ID {merchant.merchant_id}</p>
         </div>
-        <button className="secondary-button" onClick={fetchData} disabled={loading}>
-          {loading ? 'Refreshing...' : 'Refresh'}
-        </button>
-      </div>
+        <div className="merchant-header-actions">
+          <span className={`status-pill ${merchant.is_active ? 'status-success' : 'status-pending'}`}>
+            {merchant.is_active ? 'Active' : 'Payments paused'}
+          </span>
+          <button className="secondary-button" type="button" onClick={fetchData} disabled={loading}>
+            {loading ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
+      </header>
 
       {error && <Alert type="error" onDismiss={() => setError('')}>{error}</Alert>}
-      {shareSuccess && <Alert type="success" onDismiss={() => setShareSuccess('')}>{shareSuccess}</Alert>}
+      {notice && <Alert type="success" onDismiss={() => setNotice('')}>{notice}</Alert>}
 
-      <div className="summary-grid">
-        <div className="summary-card">
-          <p className="summary-label">Business</p>
-          <p className="summary-value">{merchant.business_name}</p>
-        </div>
-        <div className="summary-card">
-          <p className="summary-label">Total earnings</p>
-          <p className="summary-value">{formatMoney(summary?.total_received ?? merchant.total_received, 'USD')}</p>
-        </div>
-        <div className="summary-card">
-          <p className="summary-label">Payments</p>
-          <p className="summary-value">{summary?.number_of_payments || transactions.length}</p>
-        </div>
-        <div className="summary-card">
-          <p className="summary-label">This month</p>
-          <p className="summary-value">
-            {formatMoney(monthEarnings.USD, 'USD')}
-            {monthEarnings.ZWL > 0 ? ` · ${formatMoney(monthEarnings.ZWL, 'ZWL')}` : ''}
+      <section className="merchant-metrics" aria-label="Business earnings">
+        <article className="merchant-metric-card">
+          <p className="summary-label">Total earnings received</p>
+          <div className="merchant-metric-currencies">
+            {currencies.map((currency) => (
+              <div key={currency}>
+                <span className="metric-label">{currency}</span>
+                <strong className="metric-value">
+                  {summaryAmount('total_received_by_currency', currency)}
+                </strong>
+              </div>
+            ))}
+          </div>
+          <p className="merchant-metric-caption">Cumulative successful business payments</p>
+        </article>
+
+        <article className="merchant-metric-card">
+          <p className="summary-label">Received this month</p>
+          <div className="merchant-metric-currencies">
+            {currencies.map((currency) => (
+              <div key={currency}>
+                <span className="metric-label">{currency}</span>
+                <strong className="metric-value">
+                  {summaryAmount('monthly_received_by_currency', currency)}
+                </strong>
+              </div>
+            ))}
+          </div>
+          <p className="merchant-metric-caption">Successful payments received this calendar month</p>
+        </article>
+
+        <article className="merchant-metric-card merchant-payment-count">
+          <p className="summary-label">Payments received</p>
+          <strong className="merchant-count-value">{summary?.number_of_payments ?? '—'}</strong>
+          <p className="merchant-metric-caption">Successful business payments to date</p>
+        </article>
+      </section>
+
+      {summaryError && <Alert type="error" onDismiss={() => setSummaryError('')}>{summaryError}</Alert>}
+
+      <section className="merchant-overview-grid" aria-label="Merchant wallet and business setup">
+        <article className="merchant-card merchant-wallet-panel">
+          <div className="merchant-panel-heading">
+            <div>
+              <p className="eyebrow">Balances</p>
+              <h2>Merchant wallets</h2>
+            </div>
+          </div>
+          <div className="merchant-wallet-balances">
+            {currencies.map((currency) => (
+              <div className="merchant-wallet-balance" key={currency}>
+                <span className="metric-label">{currency} wallet</span>
+                <strong>{walletBalance(currency)}</strong>
+              </div>
+            ))}
+          </div>
+        </article>
+
+        <article className="merchant-card merchant-status-panel">
+          <div className="merchant-panel-heading">
+            <div>
+              <p className="eyebrow">Business status</p>
+              <h2>{merchant.is_active ? 'Accepting payments' : 'Payments paused'}</h2>
+            </div>
+            <span className={`status-indicator ${merchant.is_active ? 'is-active' : 'is-paused'}`} aria-hidden="true" />
+          </div>
+          <p className="merchant-panel-copy">
+            {merchant.is_active
+              ? 'Your business can receive customer and merchant payments.'
+              : 'Incoming payments are paused. You can still make outgoing payments.'}
           </p>
-        </div>
-      </div>
+          <button
+            className={merchant.is_active ? 'secondary-button' : 'primary-button'}
+            type="button"
+            onClick={handleStatusToggle}
+            disabled={updatingStatus}
+          >
+            {updatingStatus ? 'Updating...' : merchant.is_active ? 'Pause incoming payments' : 'Resume incoming payments'}
+          </button>
+        </article>
 
-      <div className="merchant-grid">
-        <div className="merchant-card">
-          <h3>Business QR</h3>
-          <div className="qr-section">
-            <img src={qrUrl} alt={`${merchant.business_name} payment QR`} className="qr-code" />
-            <div className="qr-info">
-              <p className="qr-id"><strong>{merchant.merchant_id}</strong></p>
-              <p className="qr-help">Customers use this QR only in Pay Business.</p>
-              <button className="secondary-button small" onClick={handleShareQR}>Share</button>
-              <button className="secondary-button small" type="button" onClick={() => navigate('/merchant/settings')}>
-                Merchant Settings
+        <article className="merchant-card merchant-qr-panel">
+          <div className="merchant-panel-heading">
+            <div>
+              <p className="eyebrow">Receive payments</p>
+              <h2>Business QR code</h2>
+            </div>
+          </div>
+          <div className="merchant-qr-content">
+            <div className="merchant-qr-code" aria-label={`${merchant.business_name} payment QR code`}>
+              <QRCodeComponent value={qrValue} size={160} />
+            </div>
+            <div className="merchant-qr-details">
+              <strong>{merchant.business_name}</strong>
+              <span>Merchant ID {merchant.merchant_id}</span>
+              <p>Customers and businesses can scan this code to pay you.</p>
+              <button className="secondary-button" type="button" onClick={handleShareDetails}>
+                Share merchant details
               </button>
             </div>
           </div>
-        </div>
+        </article>
+      </section>
 
-        <div className="merchant-card">
-          <h3>Merchant wallet</h3>
-          <div className="metrics-row">
-            <div className="metric-card">
-              <span className="metric-label">USD</span>
-              <span className="metric-value">${usdMerchantWallet ? Number(usdMerchantWallet.balance).toFixed(2) : '0.00'}</span>
-            </div>
-            <div className="metric-card">
-              <span className="metric-label">ZWL</span>
-              <span className="metric-value">ZWL {zwlMerchantWallet ? Number(zwlMerchantWallet.balance).toFixed(2) : '0.00'}</span>
-            </div>
-          </div>
-
-          <div className="merchant-card">
-            <h3>Business Status</h3>
-            <p className={merchant.is_active ? 'wallet-status' : 'wallet-status frozen'}>
-              {merchant.is_active ? 'Accepting Payments' : 'Payments Paused'}
-            </p>
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={handleStatusToggle}
-              disabled={updatingStatus}
-            >
-              {updatingStatus
-                ? 'Updating...'
-                : merchant.is_active
-                  ? 'Pause Payments'
-                  : 'Activate Business'}
-            </button>
+      <section className="merchant-section">
+        <div className="merchant-section-heading">
+          <div>
+            <p className="eyebrow">Common tasks</p>
+            <h2>Merchant actions</h2>
           </div>
         </div>
-
-        <div className="settings-actions">
-          <button className="secondary-button" type="button" onClick={() => navigate('/settings')}>
-            Personal Settings
-          </button>
-          <button className="link-button" type="button" onClick={() => navigate('/dashboard')}>
-            ← Personal Dashboard
-          </button>
+        <div className="merchant-action-grid">
+          <Link className="merchant-action merchant-action-primary" to="/merchant/scan">
+            <Icon name="scan" size={22} />
+            <span><strong>Scan to Pay</strong><small>Pay a customer or another business</small></span>
+          </Link>
+          <Link className="merchant-action" to="/merchant/transfer-to-personal">
+            <Icon name="send" size={22} />
+            <span><strong>Transfer to Personal</strong><small>Move funds to your personal wallet</small></span>
+          </Link>
+          <Link className="merchant-action" to="/merchant/deposit">
+            <Icon name="deposit" size={22} />
+            <span><strong>Deposit</strong><small>Choose a linked account</small></span>
+          </Link>
+          <Link className="merchant-action" to="/merchant/withdraw">
+            <Icon name="withdraw" size={22} />
+            <span><strong>Withdraw</strong><small>Choose a linked account</small></span>
+          </Link>
         </div>
+        <p className="merchant-action-disclaimer">
+          Linked-account deposits and withdrawals are not connected to an external provider.
+          Development simulations only adjust the ZimPay ledger and do not move external funds.
+        </p>
+      </section>
 
-        <div className="merchant-card full-width">
-          <h3>Merchant Actions</h3>
-          <section className="merchant-actions">
-            <button onClick={goToMerchantScan}>
-              Scan to Pay
-            </button>
-
-            <button onClick={goToTransferToPersonal}>
-              Transfer to Personal
-            </button>
-
-            <button onClick={goToMerchantDeposit}>
-              Deposit
-            </button>
-
-            <button onClick={goToMerchantWithdraw}>
-              Withdraw
-            </button>
-          </section>
-          <p className="small-text">Use these controls to move merchant funds, pay customers, or add business balance.</p>
-        </div>
-
-        <div className="merchant-card full-width">
-          <h3>Recent payments</h3>
-          <div className="transaction-list">
-            {transactions.length === 0 ? (
-              <p>No merchant payments yet.</p>
-            ) : (
-              transactions.map((txn) => {
-                const item = describeTransaction(txn);
-                return (
-                  <div key={txn.reference || txn.id} className="transaction-item">
-                    <div className="transaction-info">
-                      <span className="transaction-type">{item.title}</span>
-                      <span className="transaction-phone">{item.date}</span>
-                    </div>
-                    <div className="transaction-amount">
-                      <span className="amount positive">{item.amount}</span>
-                      <span className={`status status-${String(txn.status || '').toLowerCase()}`}>{item.status}</span>
-                    </div>
-                  </div>
-                );
-              })
-            )}
+      <section className="merchant-section">
+        <div className="merchant-section-heading">
+          <div>
+            <p className="eyebrow">Business activity</p>
+            <h2>Recent transactions</h2>
           </div>
+          <Link className="text-link" to="/merchant/transactions">View all</Link>
         </div>
-      </div>
+        {transactionsError && (
+          <Alert type="error" onDismiss={() => setTransactionsError('')}>{transactionsError}</Alert>
+        )}
+        {loading && <div className="loader">Refreshing recent transactions...</div>}
+        {!loading && !transactionsError && transactions.length === 0 ? (
+          <div className="empty-state">
+            <p>No merchant transactions yet. Payments, transfers and wallet activity will appear here.</p>
+          </div>
+        ) : (
+          <div className="merchant-transaction-list">
+            {transactions.map((transaction) => (
+              <MerchantTransactionRow key={transaction.reference || transaction.id} transaction={transaction} />
+            ))}
+          </div>
+        )}
+      </section>
     </section>
   );
 }

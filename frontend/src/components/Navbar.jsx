@@ -20,6 +20,9 @@ function Navbar() {
                 <NavLink to="/merchant-dashboard" end className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
                   Business
                 </NavLink>
+                <NavLink to="/merchant/transactions" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+                  Payments
+                </NavLink>
                 <NavLink to="/merchant/settings" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
                   Business settings
                 </NavLink>

@@ -1,11 +1,15 @@
 import json
 import logging
+import math
+from decimal import Decimal
 
-from django.db.models import Q
+from django.db.models import Q, Sum
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+from django.utils import timezone
+from django.utils.dateparse import parse_date
 from .models import LinkedAccount, Merchant
 from .serializers import (
     LinkedAccountSerializer,
@@ -328,7 +332,13 @@ class MerchantLookupView(APIView):
             return error_response('Recipient not found', field='recipient', status=status.HTTP_404_NOT_FOUND, code='INVALID_RECIPIENT')
 
         return success_response(
-            {'merchant': MerchantSerializer(merchant).data},
+            {
+                'merchant': {
+                    'merchant_id': merchant.merchant_id,
+                    'business_name': merchant.business_name,
+                    'is_active': merchant.is_active,
+                }
+            },
             message='Merchant found'
         )
 
@@ -630,7 +640,7 @@ class MerchantScanToPayView(APIView):
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'transactions'
     """
-    Merchant scans a customer's QR or provides phone to pay the customer from merchant wallet.
+    Merchant scans a user/merchant QR or identifies a merchant by ID to pay from its wallet.
     """
     permission_classes = [permissions.IsAuthenticated]
 
@@ -651,35 +661,42 @@ class MerchantScanToPayView(APIView):
         if not is_valid_pin:
             return error_response(pin_message, status=status.HTTP_400_BAD_REQUEST, code='INVALID_PIN')
 
-        # Resolve receiver user from qr_data or phone
-        receiver = None
-        if data.get('qr_data'):
-            import json
+        recipient = None
+        recipient_merchant_id = data.get('merchant_id')
+        receiver_phone = data.get('receiver_phone')
+        qr_payload = data.get('qr_data')
+
+        if qr_payload:
+            if qr_payload['type'].upper() == 'MERCHANT':
+                recipient_merchant_id = qr_payload.get('id') or qr_payload.get('merchant_id')
+            else:
+                receiver_phone = qr_payload.get('phone_number') or qr_payload.get('phone')
+                receiver_id = qr_payload.get('user_id') or qr_payload.get('id')
+
+        if recipient_merchant_id:
             try:
-                qr_payload = json.loads(data['qr_data'])
-            except Exception:
-                return validation_error_response({'qr_data': 'Invalid QR payload'})
-
-            if str(qr_payload.get('type', '')).upper() != 'USER':
-                return validation_error_response({'qr_data': 'QR must be for a user'})
-
-            receiver_phone = qr_payload.get('id') or qr_payload.get('phone')
+                recipient = Merchant.objects.get(merchant_id=recipient_merchant_id)
+            except Merchant.DoesNotExist:
+                return not_found_response('Merchant recipient')
         else:
-            receiver_phone = data.get('receiver_phone')
-
-        if not receiver_phone:
-            return validation_error_response({'receiver_phone': 'Receiver phone required'})
-
-        try:
             from accounts.models import User
-            receiver = User.objects.get(phone_number=receiver_phone)
-        except Exception:
-            return not_found_response('Receiver')
+
+            try:
+                if receiver_phone:
+                    recipient = User.objects.get(phone_number=receiver_phone)
+                elif receiver_id:
+                    recipient = User.objects.get(pk=receiver_id)
+            except (User.DoesNotExist, TypeError, ValueError):
+                return not_found_response('Recipient')
+
+        if recipient is None:
+            return not_found_response('Recipient')
 
         try:
             from transactions.services import merchant_scan_to_pay
             payload = {
-                'receiver_id': receiver.id,
+                'recipient_id': recipient.merchant_id if isinstance(recipient, Merchant) else recipient.id,
+                'recipient_type': 'MERCHANT' if isinstance(recipient, Merchant) else 'USER',
                 'amount': str(amount),
                 'currency': currency,
             }
@@ -687,7 +704,7 @@ class MerchantScanToPayView(APIView):
                 request=request,
                 operation='merchant_scan_to_pay',
                 payload=payload,
-                function=lambda: merchant_scan_to_pay(request.user, receiver, amount, currency),
+                function=lambda: merchant_scan_to_pay(request.user, recipient, amount, currency),
             )
             return created_response(
                 {
@@ -717,7 +734,7 @@ class MerchantTransactionsView(APIView):
     """
     Get merchant transaction history for the authenticated merchant user.
     
-    Returns only MERCHANT_PAYMENT transactions where merchant.owner == current user.
+    Returns only transactions linked to the authenticated merchant's wallets/profile.
     """
     permission_classes = [permissions.IsAuthenticated]
 
@@ -727,33 +744,98 @@ class MerchantTransactionsView(APIView):
         except Merchant.DoesNotExist:
             return not_found_response("Merchant profile")
 
-        # Merchant history only: incoming merchant payments, merchant deposits,
-        # merchant linked-account withdrawals, transfers to personal, and scan-to-pay.
         transactions = Transaction.objects.filter(
             Q(receiver_merchant=merchant) |
             Q(sender_merchant=merchant)
-        ).order_by('-created_at')
+        ).select_related(
+            'sender_user',
+            'receiver_user',
+            'sender_wallet',
+            'receiver_wallet',
+            'sender_merchant',
+            'receiver_merchant',
+        ).order_by('-created_at', '-id')
 
-        # Pagination
         try:
-            limit = int(request.query_params.get('limit', 50))
+            page = int(request.query_params.get('page', 1))
+            limit = int(request.query_params.get('limit', 20))
         except (TypeError, ValueError):
-            limit = 50
-        limit = max(1, min(limit, 100))
+            return error_response('Page and limit must be integers.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+        if page < 1 or limit < 1 or limit > 100:
+            return error_response('Page must be positive and limit must be between 1 and 100.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
 
-        total_count = transactions.count()
-        transactions = transactions[:limit]
-
-        serializer = TransactionSerializer(transactions, many=True, context={'request': request})
-
-        if total_count == 0:
-            return success_response(
-                data=[],
-                message="No merchant transactions found"
+        search = request.query_params.get('search', '').strip()
+        if len(search) > 100:
+            return error_response('Search must be 100 characters or fewer.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+        if search:
+            transactions = transactions.filter(
+                Q(reference__icontains=search)
+                | Q(sender_user__full_name__icontains=search)
+                | Q(sender_user__phone_number__icontains=search)
+                | Q(receiver_user__full_name__icontains=search)
+                | Q(receiver_user__phone_number__icontains=search)
+                | Q(sender_merchant__business_name__icontains=search)
+                | Q(sender_merchant__merchant_id__icontains=search)
+                | Q(receiver_merchant__business_name__icontains=search)
+                | Q(receiver_merchant__merchant_id__icontains=search)
             )
 
+        status_filter = request.query_params.get('status', '').upper()
+        valid_statuses = {choice[0] for choice in Transaction.STATUS_CHOICES}
+        if status_filter:
+            if status_filter not in valid_statuses:
+                return error_response('Invalid transaction status.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+            transactions = transactions.filter(status=status_filter)
+
+        type_filter = request.query_params.get('type', '').upper()
+        merchant_types = {
+            'MERCHANT_PAYMENT',
+            'MERCHANT_TO_PERSONAL',
+            'MERCHANT_TRANSFER_TO_PERSONAL',
+            'MERCHANT_DEPOSIT',
+            'MERCHANT_WITHDRAW',
+        }
+        if type_filter:
+            if type_filter not in merchant_types:
+                return error_response('Invalid merchant transaction type.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+            transactions = transactions.filter(transaction_type=type_filter)
+
+        direction = request.query_params.get('direction', '').lower()
+        if direction == 'incoming':
+            transactions = transactions.filter(receiver_merchant=merchant)
+        elif direction == 'outgoing':
+            transactions = transactions.filter(sender_merchant=merchant)
+        elif direction:
+            return error_response('Direction must be incoming or outgoing.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+
+        for param, lookup in (('date_from', 'gte'), ('date_to', 'lte')):
+            value = request.query_params.get(param)
+            if value:
+                parsed_date = parse_date(value)
+                if not parsed_date:
+                    return error_response(f'{param} must use YYYY-MM-DD format.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+                transactions = transactions.filter(**{f'created_at__date__{lookup}': parsed_date})
+        date_from = request.query_params.get('date_from')
+        date_to = request.query_params.get('date_to')
+        if date_from and date_to and parse_date(date_from) > parse_date(date_to):
+            return error_response('date_from must not be after date_to.', status=status.HTTP_400_BAD_REQUEST, code='INVALID_FILTER')
+
+        total_count = transactions.count()
+        start = (page - 1) * limit
+        results = transactions[start:start + limit]
+
+        serializer = TransactionSerializer(results, many=True, context={'request': request})
+
         return success_response(
-            data=serializer.data,
+            data={
+                'transactions': serializer.data,
+                'pagination': {
+                    'page': page,
+                    'limit': limit,
+                    'total_count': total_count,
+                    'total_pages': math.ceil(total_count / limit),
+                },
+            },
             message="Merchant transactions retrieved"
         )
 
@@ -764,10 +846,7 @@ class MerchantSummaryView(APIView):
     """
     Get merchant summary for the authenticated merchant user.
     
-    Returns:
-    - total_received
-    - number_of_payments
-    - recent 5 payments
+    Earnings are reported by currency; currencies are never combined.
     """
     permission_classes = [permissions.IsAuthenticated]
 
@@ -777,27 +856,34 @@ class MerchantSummaryView(APIView):
         except Merchant.DoesNotExist:
             return not_found_response("Merchant profile")
 
-        # Get summary data
-        total_received = merchant.get_total_revenue()
-        number_of_payments = Transaction.objects.filter(
+        payments = Transaction.objects.filter(
             receiver_merchant=merchant,
             transaction_type='MERCHANT_PAYMENT',
             status='SUCCESS'
-        ).count()
+        )
+        current_time = timezone.localtime()
+        monthly_payments = payments.filter(
+            created_at__year=current_time.year,
+            created_at__month=current_time.month,
+        )
 
-        # Get recent 5 payments
-        recent_payments = Transaction.objects.filter(
-            receiver_merchant=merchant,
-            transaction_type='MERCHANT_PAYMENT',
-            status='SUCCESS'
+        def totals_by_currency(queryset):
+            totals = {currency: str(Decimal('0.00')) for currency in ('USD', 'ZWL')}
+            for row in queryset.values('currency').annotate(total=Sum('amount')):
+                totals[row['currency']] = f"{row['total'] or Decimal('0.00'):.2f}"
+            return totals
+
+        recent_payments = payments.select_related(
+            'sender_user', 'sender_wallet', 'receiver_wallet', 'receiver_merchant'
         ).order_by('-created_at')[:5]
 
         serializer = TransactionSerializer(recent_payments, many=True, context={'request': request})
 
         return success_response(
             data={
-                'total_received': str(total_received),
-                'number_of_payments': number_of_payments,
+                'total_received_by_currency': totals_by_currency(payments),
+                'monthly_received_by_currency': totals_by_currency(monthly_payments),
+                'number_of_payments': payments.count(),
                 'recent_payments': serializer.data
             },
             message="Merchant summary retrieved"

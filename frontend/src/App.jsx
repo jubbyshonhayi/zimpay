@@ -19,6 +19,7 @@ const Register = lazy(() => import('./pages/Register'));
 const BecomeMerchant = lazy(() => import('./pages/BecomeMerchant'));
 const MerchantDashboard = lazy(() => import('./pages/MerchantDashboard'));
 const MerchantScanToPay = lazy(() => import('./pages/MerchantScanToPay'));
+const MerchantTransactions = lazy(() => import('./pages/MerchantTransactions'));
 const MerchantMoneyAction = lazy(() => import('./pages/MerchantMoneyAction'));
 const MerchantSettings = lazy(() => import('./pages/MerchantSettings'));
 const PayMerchant = lazy(() => import('./pages/PayMerchant'));
@@ -28,7 +29,7 @@ function App() {
   const { pathname } = useLocation();
   const contentWidth = pathname === '/login' || pathname === '/register'
     ? 'auth'
-    : pathname === '/transactions'
+    : pathname === '/transactions' || pathname === '/merchant/transactions'
       ? 'history'
       : pathname === '/settings' || pathname === '/merchant/settings' || pathname === '/linked-accounts'
         ? 'settings'
@@ -48,6 +49,7 @@ function App() {
             <Route path="/send" element={<ProtectedRoute><SendMoney /></ProtectedRoute>} />
             <Route path="/pay-merchant" element={<ProtectedRoute><PayMerchant /></ProtectedRoute>} />
             <Route path="/merchant/scan" element={<ProtectedRoute><MerchantScanToPay /></ProtectedRoute>} />
+            <Route path="/merchant/transactions" element={<ProtectedRoute><MerchantTransactions /></ProtectedRoute>} />
             <Route path="/merchant/settings" element={<ProtectedRoute><MerchantSettings /></ProtectedRoute>} />
             <Route path="/merchant/:action" element={<ProtectedRoute><MerchantMoneyAction /></ProtectedRoute>} />
             <Route path="/deposit" element={<ProtectedRoute><Deposit /></ProtectedRoute>} />

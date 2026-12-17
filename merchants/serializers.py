@@ -8,7 +8,6 @@ from wallet.serializers import WalletSerializer
 class MerchantSerializer(serializers.ModelSerializer):
     """Serializer for Merchant profile"""
     category_display = serializers.CharField(source='get_category_display', read_only=True)
-    total_received = serializers.SerializerMethodField()
     wallets = serializers.SerializerMethodField()
     qr_payload = serializers.SerializerMethodField()
 
@@ -21,15 +20,11 @@ class MerchantSerializer(serializers.ModelSerializer):
             'category',
             'category_display',
             'is_active',
-            'total_received',
             'wallets',
             'qr_payload',
             'created_at',
         )
-        read_only_fields = ('id', 'merchant_id', 'is_active', 'total_received', 'wallets', 'qr_payload', 'created_at')
-
-    def get_total_received(self, obj):
-        return str(obj.get_total_revenue())
+        read_only_fields = ('id', 'merchant_id', 'is_active', 'wallets', 'qr_payload', 'created_at')
 
     def get_wallets(self, obj):
         wallets = obj.user.wallets.filter(wallet_type='MERCHANT')
@@ -173,12 +168,36 @@ class MerchantDepositSerializer(serializers.Serializer):
 
 
 class MerchantScanSerializer(serializers.Serializer):
-    """Serializer for merchant scan-to-pay (merchant pays a user)."""
+    """Serializer for merchant scan-to-pay recipients and payment details."""
     qr_data = serializers.CharField(max_length=500, required=False, allow_blank=True)
     receiver_phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    merchant_id = serializers.CharField(max_length=20, required=False, allow_blank=True)
     amount = serializers.DecimalField(max_digits=15, decimal_places=2, min_value=Decimal('0.01'))
     currency = serializers.ChoiceField(choices=[('USD', 'USD'), ('ZWL', 'ZWL')])
     transaction_pin = serializers.CharField(write_only=True, min_length=4, max_length=4)
+
+    def validate_qr_data(self, value):
+        import json
+
+        try:
+            payload = json.loads(value)
+        except json.JSONDecodeError:
+            raise serializers.ValidationError('Invalid QR data format.')
+
+        if not isinstance(payload, dict):
+            raise serializers.ValidationError('QR data must contain an object.')
+
+        qr_type = str(payload.get('type', '')).upper()
+        if qr_type == 'MERCHANT':
+            if not (payload.get('id') or payload.get('merchant_id')):
+                raise serializers.ValidationError('Merchant QR is missing its merchant ID.')
+        elif qr_type == 'USER':
+            if not any(payload.get(key) for key in ('id', 'user_id', 'phone', 'phone_number')):
+                raise serializers.ValidationError('User QR is missing its recipient ID.')
+        else:
+            raise serializers.ValidationError('QR must identify a user or merchant.')
+
+        return payload
 
     def validate_transaction_pin(self, value):
         if not value.isdigit() or len(value) != 4:
@@ -186,8 +205,15 @@ class MerchantScanSerializer(serializers.Serializer):
         return value
 
     def validate(self, data):
-        if not data.get('qr_data') and not data.get('receiver_phone'):
-            raise serializers.ValidationError('Provide qr_data or receiver_phone.')
+        recipients = (
+            bool(data.get('qr_data')),
+            bool(data.get('receiver_phone')),
+            bool(data.get('merchant_id')),
+        )
+        if sum(recipients) != 1:
+            raise serializers.ValidationError(
+                'Provide exactly one of qr_data, receiver_phone, or merchant_id.'
+            )
         return data
 
 

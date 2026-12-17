@@ -44,16 +44,6 @@ class Merchant(models.Model):
                     break
         super().save(*args, **kwargs)
 
-    def get_total_revenue(self):
-        """Calculate total revenue across all merchant wallets"""
-        from decimal import Decimal
-        total = Decimal('0.00')
-        from wallet.models import Wallet
-        for wallet in Wallet.objects.filter(user=self.user, wallet_type='MERCHANT'):
-            total += wallet.total_received
-        return total
-
-
 class LinkedAccount(models.Model):
     """
     Represents an external account linked to a user's personal wallet.
